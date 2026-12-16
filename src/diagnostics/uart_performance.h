@@ -33,6 +33,7 @@ typedef struct {
     bool data_mode;
     bool mixed_view_window;
     const char *screen;
+    const char *analysis;
     const char *player_state;
     const char *storage_state;
     const char *source;

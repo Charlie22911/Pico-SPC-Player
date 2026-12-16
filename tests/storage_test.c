@@ -7,7 +7,9 @@
 
 static void test_catalog(void) {
     spc_library_catalog_t catalog;
-    spc_library_init(&catalog);
+    static spc_folder_entry_t folders[SPC_FOLDER_CAPACITY];
+    static spc_track_entry_t tracks[SPC_TRACK_CAPACITY];
+    spc_library_init(&catalog, folders, SPC_FOLDER_CAPACITY, tracks, SPC_TRACK_CAPACITY);
     assert(spc_library_add_folder(&catalog, "z game", false) == SPC_CATALOG_ACCEPTED);
     assert(spc_library_add_folder(&catalog, "A Game", false) == SPC_CATALOG_ACCEPTED);
     assert(spc_library_add_folder(&catalog, ".hidden", false) == SPC_CATALOG_IGNORED);

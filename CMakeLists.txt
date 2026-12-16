@@ -13,7 +13,8 @@ if(NOT DEFINED PICO_SDK_PATH)
 endif()
 include(${PICO_SDK_PATH}/external/pico_sdk_import.cmake)
 
-project(PicoSPCPlayer VERSION 0.1.2 LANGUAGES C CXX ASM)
+project(PicoSPCPlayer VERSION 0.2.0 LANGUAGES C CXX ASM)
+set(PICO_SPC_VERSION_SUFFIX "-rc.1")
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_STANDARD 17)
@@ -96,12 +97,14 @@ set(PICO_SPC_PROJECT_SOURCES
     src/spc/spc_metadata.c
     src/storage/sd_card.c
     src/storage/fatfs_diskio.c
+    src/storage/playlist.c
     src/storage/spc_catalog.c
     src/storage/storage_job.c
     src/storage/storage_mailbox.c
     src/storage/storage.c
     src/ui/ui.c
     src/ui/ui_pages.c
+    src/ui/ui_playlist.c
     src/ui/ui_aram.c
     src/ui/ui_dsp.c
     src/ui/ui_draw.c
@@ -115,6 +118,7 @@ set(PICO_SPC_PROJECT_SOURCES
     src/visualizer/aram_activity.c
     src/visualizer/aram_data.c
     src/visualizer/aram_view.c
+    src/visualizer/spectrum.c
     src/visualizer/visual_rate.c
 )
 
@@ -153,7 +157,7 @@ target_include_directories(pico_spc_player PRIVATE
 target_compile_definitions(pico_spc_player PRIVATE
     RPD_SYS_CLOCK_KHZ=250000u
     PICO_DEFAULT_UART_BAUD_RATE=115200
-    PICO_SPC_BUILD_VERSION="${PROJECT_VERSION}"
+    PICO_SPC_BUILD_VERSION="${PROJECT_VERSION}${PICO_SPC_VERSION_SUFFIX}"
     PICO_CORE1_STACK_SIZE=4096u
     PICO_SPC_HAS_EMBEDDED=${PICO_SPC_HAS_EMBEDDED}
     EMBEDDED_SPC_BASENAME="${EMBEDDED_SPC_BASENAME}"

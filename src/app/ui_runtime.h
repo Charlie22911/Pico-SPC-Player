@@ -7,6 +7,7 @@
 #include <stdatomic.h>
 
 #include "app/visual_pipeline.h"
+#include "visualizer/spectrum.h"
 #include "player/player.h"
 #include "player/player_commands.h"
 #include "spc/spc_metadata.h"
@@ -20,6 +21,7 @@ typedef struct {
     const player_shared_status_t *player_status;
     const _Atomic bool *audio_ready;
     visual_pipeline_t *visuals;
+    spectrum_tap_t *spectrum;
     const spc_metadata_t *embedded_metadata;
     size_t embedded_size;
     const char *embedded_basename;

@@ -29,6 +29,7 @@ typedef struct {
 typedef struct {
     uint16_t selected_folder;
     uint16_t page;
+    uint16_t folder_page;
     bool tracks_visible;
     uint32_t page_revision;
     uint32_t prepared_folder_revision;
@@ -51,6 +52,9 @@ typedef struct {
 
 void ui_library_draw(ui_canvas_t *canvas, const ui_library_model_t *model,
                      const ui_library_t *library, ui_target_t pressed_target);
+void ui_library_draw_jump(ui_canvas_t *canvas, const ui_library_model_t *model,
+                          ui_target_t pressed_target);
+bool ui_library_jump(ui_library_t *library, const ui_library_model_t *model, ui_target_t target);
 ui_library_action_t ui_library_activate(ui_library_t *library, const ui_library_model_t *model,
                                         ui_target_t target);
 void ui_library_sync(ui_library_t *library, const ui_library_model_t *model);

@@ -64,3 +64,21 @@ full-screen scaler uses packed pixel pairs and copies adjacent output rows that 
 source row. The scaled map is still drawn into the indexed framebuffer before palette
 conversion into the display DMA buffers; scaling and transmission are separate stages.
 Framebuffer drawing waits for the preceding display transfer to finish.
+
+## Voice Map, Waterfall, and Spectrum
+
+| Voice Map | Waterfall | Spectrum |
+| --- | --- | --- |
+| ![Voice Map](images/voice-map.png) | ![Waterfall](images/waterfall.png) | ![Spectrum](images/spectrum.png) |
+
+- **Voice Map** colors the memory locations fetched as BRR sample data. In the overview, each
+  group represents 16 bytes. White marks multiple voices in one group. Tap a voice number to
+  isolate that voice at byte resolution. A BRR fetch can occur while a voice is silent.
+- **Waterfall** shows ARAM accesses from newest to oldest. Each row represents about 50 ms.
+  Addresses run left to right in 256-byte pages. White marks more than one access type.
+- **Spectrum** shows post-volume stereo output in 32 ms windows. It combines channel power to
+  preserve signals with opposite phase. The three equal plot sections span 0–1, 1–4, and
+  4–16 kHz. The plot holds about five seconds.
+
+The history views compute only new rows. They reuse the indexed ARAM image for history and
+send the moving plot when it changes. Spectrum may skip analysis when audio has low headroom.

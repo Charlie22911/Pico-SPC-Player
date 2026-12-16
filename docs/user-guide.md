@@ -2,19 +2,26 @@
 
 ## Preparing the card
 
-Create one folder per game at the card root and place SPC files directly in those folders:
+Use FAT32 or exFAT with 512-byte sectors. Create one folder per game at the card root and
+place SPC files directly in those folders:
 
 ```text
 /Game Name/Track Name.spc
 ```
 
-Only one folder level is scanned. Files at the root, nested subfolders, hidden/system entries,
-non-SPC files, and files outside the fixed SPC load-size range are ignored. Folder and track lists
-are sorted without regard to case.
+The player also accepts `/Soundtracks/Game Name/Track Name.spc`. If the root contains a
+`Soundtracks` directory, the Library uses it as the starting point. Tracks must be directly
+inside their game folder. The player skips hidden or system entries, non-SPC files, and files
+too short to contain an SPC image.
+
+With validated PSRAM, the Library holds up to 4,096 game folders and 2,048 tracks in the open
+game. The SRAM fallback supports 96 games and 192 tracks per game. Games and tracks are
+sorted by name. Tap **A-Z** to jump to a game by its first letter. **Back** returns to the
+game page you were browsing.
 
 ## Startup and playback
 
-With a readable SD card inserted, the player scans the root folders and waits for a selection. It
+With a readable SD card inserted, the player scans the game folders and waits for a selection. It
 does not autoplay the first track. Open **View**, select **Library**, choose a game, and then choose
 a track. The three visible track rows load their ID666 titles in the background. A long title
 pauses at each end and scrolls back and forth.
@@ -23,6 +30,31 @@ Without a detected card, a privately embedded track appears only if the firmware
 with `PICO_SPC_EMBEDDED_FILE`. A normal public build instead asks for a card.
 
 Playback continues indefinitely because SPC fade and duration tags are not used to stop tracks.
+
+## Playlists
+
+Open **Library → Playlists → New Playlist**. Tap **Save** to take the suggested name, or
+tap **Clear** and type a name of up to 24 characters. The keyboard has an **SP** key for
+spaces, **<** for backspace, and a **123** toggle for numbers and punctuation.
+
+Open a playlist and tap **Add Songs**. Use the Library and **A-Z** to find games, and tap
+tracks to mark them. Tap a newly marked track again to unmark it. **Done** shows how many
+new songs will be saved. Close the picker to discard pending selections. From the current
+song's **Track** view, **Add to Playlist** saves that song directly to a playlist you choose.
+
+Tap a song to play it. The small arrow buttons step through songs and **Prev** and **Next**
+change pages. **Rename** edits the playlist name. **Remove** lets you tap a song to remove it
+from the list. It leaves the track file on the card.
+
+Playlists live in `/Playlists` and identify songs by their full paths on the card. Renamed or
+moved tracks show as missing. The player can store 32 playlists, with up to 256 songs per
+playlist when PSRAM is available. The SRAM fallback holds up to 24 songs per playlist.
+Leave the card inserted until **Saved** appears. The player keeps the previous valid copy
+and can recover it if the latest playlist file is incomplete.
+
+| Saved playlists | Songs in a playlist | Naming keyboard |
+| --- | --- | --- |
+| ![Saved playlists](images/playlists.png) | ![Songs in a playlist](images/playlist-tracks.png) | ![Naming keyboard](images/playlist-name.png) |
 
 ## Transport controls
 
@@ -43,6 +75,16 @@ from the initial touch cancels the tap.
   Activity and byte-value Data modes. Close returns to the Player view.
 - **Voices** shows voices 1-4 or 5-8. Tap a voice card for pitch, envelope, BRR, volume, and DSP
   state details.
+- **Voice Map** colors ARAM by the S-DSP voice fetching BRR sample data. Each group spans
+  16 bytes. White means several voices read from the group during the same interval.
+  Tap a numbered button to see that voice at one pixel per byte. Tap it again to show all
+  eight voices. The DSP can fetch samples even when a voice is silent.
+- **Waterfall** shows eight seconds of ARAM activity with the newest row at the top.
+  Each row covers 50 ms on average. Addresses increase from left to right in 256-byte pages.
+  White marks a page with more than one access type.
+- **Spectrum** shows a spectrogram of the stereo output after volume adjustment. Each row
+  covers 32 ms and the plot holds 5.12 seconds. The three equal sections cover 0–1, 1–4,
+  and 4–16 kHz. Read the color scale from quiet on the left to loud on the right.
 - **DSP** switches between decoded mix/echo state and the raw 128-register matrix.
 - **Track** shows ID666 title, game, artist, dumper, comments, source file, and elapsed time.
 - **Library** browses game folders and tracks with three finger-sized rows plus Back/Prev/Next.
@@ -77,6 +119,10 @@ For background on the SPC700, S-DSP, ARAM, and SPC file format, see
 | ![Player ARAM Data](images/player-data.png) | ![Full-screen ARAM Data](images/aram-data.png) |
 | Track library | Track metadata |
 | ![Track library](images/library.png) | ![Track metadata](images/track.png) |
+| Game initials | Per-voice BRR map |
+| ![Game initials](images/library-jump.png) | ![Per-voice BRR map](images/voice-map.png) |
+| ARAM Waterfall | Stereo spectrogram |
+| ![ARAM Waterfall](images/waterfall.png) | ![Stereo spectrogram](images/spectrum.png) |
 | Voice overview | Voice details |
 | ![Voice overview](images/voices.png) | ![Voice details](images/voice-detail.png) |
 | DSP summary | DSP register matrix |
@@ -87,8 +133,9 @@ For background on the SPC700, S-DSP, ARAM, and SPC file format, see
 ## Visualizer rate
 
 The firmware starts at 60 Hz. Tap the **Visualizer 30 Hz/60 Hz** row in Settings to switch rates.
-The selected rate controls snapshot publication and UI model updates. Display transfer time and
-available audio headroom can cause visual updates to be dropped; audio remains the priority.
+The selected rate controls regular map snapshots and UI model updates. Waterfall and Spectrum
+use their own audio-based time scales. The player can skip visual updates to preserve audio
+when display transfers take longer or the audio buffer runs low.
 
 ## Settings diagnostics
 
@@ -101,4 +148,4 @@ available audio headroom can cause visual updates to be dropped; audio remains t
 - **Buf Min** is the lowest observed number of queued stereo frames.
 - **Render** is the longest measured SPC block rendering time in microseconds.
 - **GUI** is the longest measured Core 1 work slice in microseconds.
-- **Map** is the measured ARAM-map display rate.
+- **Map** is the last measured display rate for a map or scrolling plot.

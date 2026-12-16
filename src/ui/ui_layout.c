@@ -11,10 +11,16 @@ const ui_rect_t UI_RECT_PLAYER_ARAM_MAP = {14, 126, 256, 256};
 const ui_rect_t UI_RECT_PLAYER_ARAM_DATA_SCALE = {14, 388, 256, 12};
 
 static const ui_rect_t close_rect = {338, 0, 100, 100};
-static const ui_rect_t menu_rects[6] = {
-    {12, 128, 207, 100},  {231, 128, 207, 100}, {12, 240, 207, 100},
-    {231, 240, 207, 100}, {12, 352, 207, 100},  {231, 352, 207, 100},
+static const ui_rect_t menu_rects[] = {
+    {12, 128, 138, 108}, {158, 128, 138, 108},
+    {12, 248, 138, 108}, {158, 248, 138, 108},
+    {12, 368, 138, 108}, {158, 368, 138, 108},
+    {304, 128, 134, 108}, {304, 248, 134, 108}, {304, 368, 134, 108},
 };
+static ui_rect_t trace_rect(unsigned index) {
+    return (ui_rect_t){(int16_t)(282u + (index % 2u) * 80u),
+                       (int16_t)(136u + (index / 2u) * 66u), 76, 62};
+}
 static const ui_rect_t volume_down_rect = {12, 180, 207, 100};
 static const ui_rect_t volume_up_rect = {231, 180, 207, 100};
 static const ui_rect_t voice_card_rects[4] = {
@@ -39,12 +45,65 @@ static const ui_rect_t library_control_rects[3] = {
 };
 static const ui_rect_t visualizer_rate_rect = {12, 196, 426, 42};
 
+static ui_rect_t library_jump_key(unsigned index) {
+    return (ui_rect_t){(int16_t)(12u + (index % 6u) * 72u),
+                       (int16_t)(148u + (index / 6u) * 66u), 66, 60};
+}
+
 static bool contains(ui_rect_t rect, uint16_t x, uint16_t y) {
     return x >= (uint16_t)rect.x && y >= (uint16_t)rect.y && x < (uint16_t)(rect.x + rect.width) &&
            y < (uint16_t)(rect.y + rect.height);
 }
 
+static ui_rect_t playlist_rect(ui_screen_t screen, ui_target_t target) {
+    if ((screen == UI_SCREEN_LIBRARY || screen == UI_SCREEN_TRACK) &&
+        target == UI_TARGET_PLAYLISTS)
+        return screen == UI_SCREEN_TRACK ? (ui_rect_t){12, 412, 426, 62}
+                                        : (ui_rect_t){292, 96, 146, 48};
+    if (screen == UI_SCREEN_LIBRARY && target == UI_TARGET_PLAYLIST_DONE)
+        return playlist_rect(screen, UI_TARGET_PLAYLISTS);
+    if (screen == UI_SCREEN_PLAYLISTS || screen == UI_SCREEN_PLAYLIST_TRACKS) {
+        if (target >= UI_TARGET_PLAYLIST_ROW_1 && target <= UI_TARGET_PLAYLIST_ROW_3)
+            return (ui_rect_t){12, (int16_t)(148 + (target - UI_TARGET_PLAYLIST_ROW_1) * 67),
+                               426, 62};
+        if (target == UI_TARGET_PLAYLIST_PREV)
+            return (ui_rect_t){12, 352, 136, 57};
+        if (target == UI_TARGET_PLAYLIST_NEXT)
+            return (ui_rect_t){302, 352, 136, 57};
+        if (screen == UI_SCREEN_PLAYLISTS && target == UI_TARGET_PLAYLIST_NEW)
+            return (ui_rect_t){12, 418, 426, 62};
+        if (screen == UI_SCREEN_PLAYLIST_TRACKS) {
+            if (target == UI_TARGET_PLAYLIST_PREVIOUS_SONG)
+                return (ui_rect_t){154, 352, 68, 57};
+            if (target == UI_TARGET_PLAYLIST_NEXT_SONG)
+                return (ui_rect_t){228, 352, 68, 57};
+            if (target == UI_TARGET_PLAYLIST_ADD)
+                return (ui_rect_t){12, 418, 136, 62};
+            if (target == UI_TARGET_PLAYLIST_RENAME)
+                return (ui_rect_t){157, 418, 136, 62};
+            if (target == UI_TARGET_PLAYLIST_REMOVE)
+                return (ui_rect_t){302, 418, 136, 62};
+        }
+    }
+    if (screen == UI_SCREEN_PLAYLIST_NAME) {
+        if (target == UI_TARGET_PLAYLIST_SAVE)
+            return (ui_rect_t){302, 418, 136, 62};
+        if (target == UI_TARGET_PLAYLIST_NEW)
+            return (ui_rect_t){12, 418, 136, 62};
+        if (target == UI_TARGET_PLAYLIST_CLEAR_NAME)
+            return (ui_rect_t){157, 418, 136, 62};
+        if (target >= UI_TARGET_PLAYLIST_KEY_FIRST && target <= UI_TARGET_PLAYLIST_KEY_LAST) {
+            const unsigned index = (unsigned)target - UI_TARGET_PLAYLIST_KEY_FIRST;
+            return (ui_rect_t){(int16_t)(12u + (index % 7u) * 61u),
+                               (int16_t)(174u + (index / 7u) * 60u), 60, 56};
+        }
+    }
+    return (ui_rect_t){0};
+}
+
 ui_rect_t ui_target_rect(ui_screen_t screen, ui_target_t target) {
+    if (target >= UI_TARGET_PLAYLISTS)
+        return playlist_rect(screen, target);
     if (target == UI_TARGET_VIEW && screen == UI_SCREEN_PLAYER) {
         return UI_RECT_HEADER_BUTTON;
     }
@@ -63,7 +122,9 @@ ui_rect_t ui_target_rect(ui_screen_t screen, ui_target_t target) {
     if (screen == UI_SCREEN_VOLUME && target == UI_TARGET_VOLUME_UP) {
         return volume_up_rect;
     }
-    if (screen == UI_SCREEN_VIEW_MENU && target >= UI_TARGET_ARAM && target <= UI_TARGET_SETTINGS) {
+    if (screen == UI_SCREEN_VOICE_MAP && target >= UI_TARGET_TRACE_1 && target <= UI_TARGET_TRACE_8)
+        return trace_rect((unsigned)target - UI_TARGET_TRACE_1);
+    if (screen == UI_SCREEN_VIEW_MENU && target >= UI_TARGET_ARAM && target <= UI_TARGET_SPECTRUM) {
         return menu_rects[target - UI_TARGET_ARAM];
     }
     if (screen == UI_SCREEN_VOICES && target >= UI_TARGET_VOICE_CARD_1 &&
@@ -86,6 +147,9 @@ ui_rect_t ui_target_rect(ui_screen_t screen, ui_target_t target) {
         target <= UI_TARGET_LIBRARY_NEXT) {
         return library_control_rects[target - UI_TARGET_LIBRARY_BACK];
     }
+    if (screen == UI_SCREEN_LIBRARY_JUMP && target >= UI_TARGET_LIBRARY_JUMP_FIRST &&
+        target <= UI_TARGET_LIBRARY_JUMP_LAST)
+        return library_jump_key((unsigned)target - UI_TARGET_LIBRARY_JUMP_FIRST);
     if (screen == UI_SCREEN_SETTINGS && target == UI_TARGET_VISUALIZER_RATE)
         return visualizer_rate_rect;
     if (screen == UI_SCREEN_PLAYER && target == UI_TARGET_ARAM_MAP)
@@ -109,6 +173,16 @@ ui_target_t ui_hit_test(ui_screen_t screen, uint16_t x, uint16_t y) {
     if (contains(UI_RECT_RESTART, x, y))
         return UI_TARGET_RESTART;
 
+    if ((screen == UI_SCREEN_LIBRARY || screen == UI_SCREEN_TRACK) &&
+        contains(playlist_rect(screen, UI_TARGET_PLAYLISTS), x, y))
+        return UI_TARGET_PLAYLISTS;
+    if (screen >= UI_SCREEN_PLAYLISTS && screen <= UI_SCREEN_PLAYLIST_NAME) {
+        for (unsigned target = UI_TARGET_PLAYLIST_ROW_1; target <= UI_TARGET_PLAYLIST_KEY_LAST;
+             ++target) {
+            if (contains(playlist_rect(screen, (ui_target_t)target), x, y))
+                return (ui_target_t)target;
+        }
+    }
     if (screen == UI_SCREEN_VOLUME) {
         if (contains(volume_down_rect, x, y))
             return UI_TARGET_VOLUME_DOWN;
@@ -116,11 +190,16 @@ ui_target_t ui_hit_test(ui_screen_t screen, uint16_t x, uint16_t y) {
             return UI_TARGET_VOLUME_UP;
     }
     if (screen == UI_SCREEN_VIEW_MENU) {
-        for (uint32_t i = 0; i < 6u; ++i) {
+        for (uint32_t i = 0; i < sizeof(menu_rects) / sizeof(menu_rects[0]); ++i) {
             if (contains(menu_rects[i], x, y)) {
                 return (ui_target_t)(UI_TARGET_ARAM + i);
             }
         }
+    }
+    if (screen == UI_SCREEN_VOICE_MAP) {
+        for (unsigned i = 0u; i < 8u; ++i)
+            if (contains(trace_rect(i), x, y))
+                return (ui_target_t)(UI_TARGET_TRACE_1 + i);
     }
     if (screen == UI_SCREEN_VOICES) {
         for (uint32_t i = 0u; i < 4u; ++i) {
@@ -149,6 +228,12 @@ ui_target_t ui_hit_test(ui_screen_t screen, uint16_t x, uint16_t y) {
             if (contains(library_control_rects[i], x, y)) {
                 return (ui_target_t)(UI_TARGET_LIBRARY_BACK + i);
             }
+        }
+    }
+    if (screen == UI_SCREEN_LIBRARY_JUMP) {
+        for (unsigned i = 0; i <= 26u; ++i) {
+            if (contains(library_jump_key(i), x, y))
+                return (ui_target_t)(UI_TARGET_LIBRARY_JUMP_FIRST + i);
         }
     }
     if (screen == UI_SCREEN_SETTINGS && contains(visualizer_rate_rect, x, y))

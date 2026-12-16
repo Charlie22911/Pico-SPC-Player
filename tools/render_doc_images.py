@@ -25,6 +25,13 @@ SCREENS = (
     ("track.png", 5, 0),
     ("library.png", 6, 1),
     ("settings.png", 7, 0),
+    ("voice-map.png", 10, 0),
+    ("waterfall.png", 11, 0),
+    ("spectrum.png", 12, 0),
+    ("library-jump.png", 13, 0),
+    ("playlists.png", 14, 0),
+    ("playlist-tracks.png", 15, 0),
+    ("playlist-name.png", 16, 0),
 )
 
 

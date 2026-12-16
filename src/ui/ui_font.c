@@ -52,3 +52,18 @@ const uint8_t *ui_font_glyph(char character) {
     }
     return code == (uint8_t)' ' ? blank : glyphs['?' - ' '];
 }
+
+char ui_font_next(const char **text) {
+    const uint8_t lead = (uint8_t)(unsigned char)**text;
+    if (lead == 0u)
+        return '\0';
+    ++*text;
+    if (lead < 0x80u)
+        return (char)lead;
+    unsigned remaining = lead >= 0xf0u ? 3u : lead >= 0xe0u ? 2u : lead >= 0xc2u ? 1u : 0u;
+    while (remaining != 0u && ((unsigned char)**text & 0xc0u) == 0x80u) {
+        ++*text;
+        --remaining;
+    }
+    return '?';
+}

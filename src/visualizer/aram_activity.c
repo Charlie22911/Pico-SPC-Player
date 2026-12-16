@@ -90,6 +90,7 @@ bool aram_activity_acquire(aram_activity_t *activity, aram_activity_snapshot_t *
                 .read = source->read,
                 .write = source->write,
                 .execute = source->execute,
+                .interval = source->interval,
                 .generation = source->generation,
                 .sequence = source->sequence,
                 .request = source->request,

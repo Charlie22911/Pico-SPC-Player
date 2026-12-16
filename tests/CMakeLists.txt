@@ -46,7 +46,7 @@ endforeach()
 add_executable(gui_test gui_test.c
     ../src/ui/ui.c ../src/ui/ui_pages.c ../src/ui/ui_aram.c ../src/ui/ui_dsp.c ../src/ui/ui_draw.c ../src/ui/ui_font.c
     ../src/ui/ui_layout.c ../src/ui/ui_library.c ../src/ui/ui_touch.c
-    ../src/ui/ui_marquee.c
+    ../src/ui/ui_marquee.c ../src/ui/ui_playlist.c
     ../src/ui/ui_player.c
     ../src/ui/ui_voices.c
     ../src/visualizer/aram_view.c
@@ -137,10 +137,11 @@ target_link_libraries(visual_pipeline_backend_test PRIVATE gui_preview_backend)
 add_test(NAME visual_pipeline_recording COMMAND visual_pipeline_backend_test)
 
 add_executable(gui_preview gui_preview.c
+    ../src/visualizer/spectrum.c ../src/audio/pcm_queue.c ../src/audio/pcm_format.c
     ../src/spc/spc_metadata.c
     ../src/ui/ui.c ../src/ui/ui_pages.c ../src/ui/ui_aram.c ../src/ui/ui_dsp.c ../src/ui/ui_draw.c ../src/ui/ui_font.c
     ../src/ui/ui_layout.c ../src/ui/ui_library.c ../src/ui/ui_touch.c
-    ../src/ui/ui_marquee.c
+    ../src/ui/ui_marquee.c ../src/ui/ui_playlist.c
     ../src/ui/ui_player.c
     ../src/ui/ui_voices.c
     ../src/visualizer/aram_view.c
@@ -149,3 +150,6 @@ add_executable(gui_preview gui_preview.c
 target_include_directories(gui_preview PRIVATE ../src)
 target_compile_options(gui_preview PRIVATE -Wall -Wextra -Werror -Wconversion -Wshadow)
 target_link_libraries(gui_preview PRIVATE gui_preview_backend)
+if(NOT MSVC)
+    target_link_libraries(gui_preview PRIVATE m)
+endif()

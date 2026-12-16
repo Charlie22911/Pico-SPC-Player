@@ -1,4 +1,5 @@
 #include "ui_marquee.h"
+#include "ui_font.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -6,7 +7,9 @@
 uint16_t ui_text_width(const char *text, uint8_t scale) {
     if (text == NULL || text[0] == '\0' || scale == 0u)
         return 0u;
-    const size_t cells = strlen(text);
+    size_t cells = 0u;
+    while (ui_font_next(&text) != '\0')
+        ++cells;
     const size_t width = cells * 6u * scale - scale;
     return width > UINT16_MAX ? UINT16_MAX : (uint16_t)width;
 }

@@ -2,6 +2,7 @@
 #include "app/visual_consumer.h"
 
 #include <stdio.h>
+#include <string.h>
 
 #include "pico/stdlib.h"
 #include "hardware/uart.h"
@@ -30,6 +31,7 @@ typedef struct {
 static uint8_t ui_framebuffer[UI_INDEXED4_STRIDE(UI_WIDTH) * UI_HEIGHT];
 /* Core 1 owns this image. Its 32 KB storage must not live on the core's stack. */
 static aram_view_t ui_aram_view;
+static spectrum_analyzer_t spectrum_analyzer;
 
 #if PICO_SPC_UART_PERFORMANCE
 static uart_performance_t performance_log;
@@ -46,7 +48,8 @@ static bool try_uart_byte(void *context, char byte) {
 static const char *screen_name(ui_screen_t screen) {
     static const char *const names[] = {
         "home", "view-menu", "ARAM", "voices", "DSP", "track", "library", "settings",
-        "voice-detail", "volume",
+        "voice-detail", "volume", "voice-map", "waterfall", "spectrum", "library-jump",
+        "playlists", "playlist-tracks", "playlist-name",
     };
     return (unsigned)screen < sizeof(names) / sizeof(names[0]) ? names[screen] : "unknown";
 }
@@ -200,9 +203,13 @@ static ui_model_t read_ui_model(const ui_runtime_config_t *config, const board_s
         .animation_ms = animation_ms,
         .measured_aram_hz_x10 = display_stats.measured_aram_hz_x10,
         .visualizer_hz = visual_pipeline_requested_hz(config->visuals),
+        .playlist = playlist_view(),
+        .current_sd_path = storage->has_current_track && !embedded ? storage->current_path : NULL,
+        .library_root = storage->library_root,
+        .playlists_available = storage->mounted && playlist_view()->capacity != 0u,
         .library =
             {
-                .catalog = &storage->catalog,
+                .catalog = storage->catalog,
                 .error = storage->error,
                 .current_folder = storage->current_folder,
                 .current_filename = storage->current_filename,
@@ -220,6 +227,10 @@ static void queue_aram_map(ui_dirty_queue_t *queue, const ui_t *ui) {
         queue_dirty(queue, (ui_dirty_t){true, false, UI_RECT_PLAYER_ARAM_MAP});
     else if (ui->screen == UI_SCREEN_ARAM)
         queue_dirty(queue, (ui_dirty_t){true, false, UI_ARAM_LARGE_MAP});
+    else if (ui->screen == UI_SCREEN_VOICE_MAP)
+        queue_dirty(queue, (ui_dirty_t){true, false, UI_VOICE_MAP});
+    else if (ui->screen == UI_SCREEN_WATERFALL || ui->screen == UI_SCREEN_SPECTRUM)
+        queue_dirty(queue, (ui_dirty_t){true, false, UI_HISTORY_PLOT});
 }
 
 static void queue_model_changes(ui_dirty_queue_t *queue, const ui_t *ui,
@@ -245,6 +256,8 @@ static void queue_model_changes(ui_dirty_queue_t *queue, const ui_t *ui,
     }
     if (old_model->paused != new_model->paused || old_model->has_track != new_model->has_track) {
         queue_dirty(queue, (ui_dirty_t){true, false, UI_RECT_PLAY_PAUSE});
+        if (ui->screen == UI_SCREEN_WATERFALL || ui->screen == UI_SCREEN_SPECTRUM)
+            queue_dirty(queue, (ui_dirty_t){true, false, {32, 450, 384, 20}});
     }
     if (old_model->volume_step != new_model->volume_step) {
         if (ui->screen == UI_SCREEN_PLAYER) {
@@ -310,7 +323,15 @@ static void start_next_ui_transfer(ui_dirty_queue_t *queue, const ui_t *ui, ui_c
         canvas->pixels + (size_t)dirty.rect.y * canvas->stride_bytes + (uint16_t)dirty.rect.x / 2u;
     display_palette_region_t secondary_regions[DISPLAY_PALETTE_REGION_CAPACITY];
     uint8_t secondary_region_count = 0u;
-    if (ui->aram_data_mode &&
+    if (ui->screen == UI_SCREEN_SPECTRUM) {
+        const ui_rect_t regions[] = {UI_HISTORY_PLOT, UI_SPECTRUM_SCALE};
+        for (unsigned i = 0u; i < 2u; ++i) {
+            const ui_rect_t r = regions[i];
+            secondary_regions[secondary_region_count++] =
+                (display_palette_region_t){(uint16_t)r.x, (uint16_t)r.y,
+                                           (uint16_t)r.width, (uint16_t)r.height};
+        }
+    } else if (ui->aram_data_mode &&
         (ui->screen == UI_SCREEN_PLAYER || ui->screen == UI_SCREEN_ARAM)) {
         const ui_rect_t data_scale = ui->screen == UI_SCREEN_PLAYER
                                          ? UI_RECT_PLAYER_ARAM_DATA_SCALE
@@ -330,27 +351,30 @@ static void start_next_ui_transfer(ui_dirty_queue_t *queue, const ui_t *ui, ui_c
         display_begin_indexed4((uint16_t)dirty.rect.x, (uint16_t)dirty.rect.y,
                                (uint16_t)dirty.rect.width, (uint16_t)dirty.rect.height, source,
                                canvas->stride_bytes, secondary_regions, secondary_region_count);
-    const bool activity_ready = ui->model.has_track && !ui->aram_data_mode &&
-                                ui->model.aram_view != NULL && ui->model.aram_view->valid &&
-                                ui->model.aram_view->kind == ARAM_VIEW_ACTIVITY &&
-                                ui->model.aram_view->generation == ui->model.generation;
-    const bool map_ready = activity_ready || ui_aram_data_ready(ui);
+    const uint32_t elapsed_us = time_us_32() - started_us;
+    if (elapsed_us > *max_gui_slice_us)
+        *max_gui_slice_us = elapsed_us;
     if (!started) {
         queue_dirty(queue, dirty);
-    } else {
-        const ui_rect_t map = ui->screen == UI_SCREEN_PLAYER ? UI_RECT_PLAYER_ARAM_MAP : UI_ARAM_LARGE_MAP;
-        if ((ui->screen == UI_SCREEN_PLAYER || ui->screen == UI_SCREEN_ARAM) && map_ready &&
-               dirty.rect.x <= map.x && dirty.rect.y <= map.y &&
-               (int32_t)dirty.rect.x + dirty.rect.width >=
-                   (int32_t)map.x + map.width &&
-               (int32_t)dirty.rect.y + dirty.rect.height >=
-                   (int32_t)map.y + map.height) {
-            display_mark_current_transfer_aram();
-        }
+        return;
     }
-    const uint32_t elapsed_us = time_us_32() - started_us;
-    if (elapsed_us > *max_gui_slice_us) {
-        *max_gui_slice_us = elapsed_us;
+    const aram_view_t *view = ui->model.aram_view;
+    if (!ui->model.has_track || view == NULL || !view->valid ||
+        view->generation != ui->model.generation || view->request != ui->aram_mode_request)
+        return;
+    ui_rect_t map;
+    switch (ui->screen) {
+    case UI_SCREEN_PLAYER: map = UI_RECT_PLAYER_ARAM_MAP; break;
+    case UI_SCREEN_ARAM: map = UI_ARAM_LARGE_MAP; break;
+    case UI_SCREEN_VOICE_MAP: map = UI_VOICE_MAP; break;
+    case UI_SCREEN_WATERFALL:
+    case UI_SCREEN_SPECTRUM: map = UI_HISTORY_PLOT; break;
+    default: return;
+    }
+    if (dirty.rect.x <= map.x && dirty.rect.y <= map.y &&
+        (int32_t)dirty.rect.x + dirty.rect.width >= (int32_t)map.x + map.width &&
+        (int32_t)dirty.rect.y + dirty.rect.height >= (int32_t)map.y + map.height) {
+        display_mark_current_transfer_aram();
     }
 }
 
@@ -364,6 +388,98 @@ static void service_visible_titles(storage_t *storage, ui_t *ui, ui_dirty_queue_
     uint8_t count = 0u;
     if (ui_take_visible_title_request(ui, &page_revision, tracks, &count)) {
         (void)storage_request_visible_titles(storage, page_revision, tracks, count);
+    }
+}
+
+static void service_playlist_request(storage_t *storage, ui_t *ui) {
+    ui_playlist_request_t *request = &ui->playlists.request;
+    const ui_playlist_command_t command = request->command;
+    request->command = UI_PLAYLIST_NONE;
+    if (command == UI_PLAYLIST_NONE)
+        return;
+
+    /* Marking and unmarking entries requires no card I/O. */
+    if (command == UI_PLAYLIST_TOGGLE) {
+        char path[SPC_PATH_CAPACITY];
+        if (storage_track_path(storage, request->track, path))
+            (void)playlist_toggle(path);
+        else
+            playlist_report("TRACK LIST CHANGED");
+        return;
+    }
+    if (command == UI_PLAYLIST_CANCEL) {
+        playlist_cancel_additions();
+        return;
+    }
+    if (command == UI_PLAYLIST_PLAY) {
+        if (!storage_request_playlist_track(storage, request->item))
+            playlist_report("CARD BUSY - TRY AGAIN");
+        return;
+    }
+    if (!storage_can_access_playlists(storage)) {
+        if (storage->mounted && storage->state != STORAGE_STATE_CARD_ERROR &&
+            storage->state != STORAGE_STATE_READ_ERROR &&
+            (storage->job.state != STORAGE_JOB_IDLE || storage->activation_pending ||
+             storage->request_pending)) {
+            /* A title read or track transition may still be in flight. */
+            request->command = command;
+            return;
+        }
+        ui->playlists.awaiting_open = false;
+        ui->playlists.awaiting_save = false;
+        playlist_report("CARD UNAVAILABLE");
+        return;
+    }
+    switch (command) {
+    case UI_PLAYLIST_INDEX: (void)playlist_index(); break;
+    case UI_PLAYLIST_OPEN: (void)playlist_open((uint8_t)request->item); break;
+    case UI_PLAYLIST_CREATE: (void)playlist_create(request->name); break;
+    case UI_PLAYLIST_RENAME: (void)playlist_rename(request->name); break;
+    case UI_PLAYLIST_SAVE: (void)playlist_save_additions(); break;
+    case UI_PLAYLIST_REMOVE: (void)playlist_remove(request->item); break;
+    default: break;
+    }
+}
+
+static void service_playlist(storage_t *storage, ui_t *ui, ui_dirty_queue_t *dirty_queue) {
+    if (playlist_view()->state != PLAYLIST_IDLE)
+        playlist_poll();
+    if (ui_playlist_refresh(ui) &&
+        (ui->screen == UI_SCREEN_TRACK || ui->screen == UI_SCREEN_LIBRARY ||
+         ui->screen >= UI_SCREEN_PLAYLISTS))
+        queue_dirty(dirty_queue, (ui_dirty_t){true, true, {0, 0, UI_WIDTH, UI_HEIGHT}});
+    const playlist_view_t *list = playlist_view();
+    ui_playlist_t *screen = &ui->playlists;
+    if (ui->screen == UI_SCREEN_PLAYLIST_TRACKS && list->opened &&
+        list->state == PLAYLIST_IDLE && storage_can_access_playlists(storage)) {
+        if (screen->label_revision != list->revision || screen->label_page != screen->page) {
+            screen->label_revision = list->revision;
+            screen->label_page = screen->page;
+            screen->label_count = 0u;
+            memset(screen->label_offset, 0, sizeof(screen->label_offset));
+        }
+        const unsigned row = screen->label_count;
+        const unsigned index = screen->page * 3u + row;
+        if (row < 3u && index < list->saved_count) {
+            screen->label_types[row] = playlist_read_label(list->tracks[index].path,
+                                                            screen->labels[row]);
+            screen->label_epoch[row] = ui->model.animation_ms;
+            ++screen->label_count;
+            queue_dirty(dirty_queue, (ui_dirty_t){true, false,
+                        ui_target_rect(ui->screen, (ui_target_t)(UI_TARGET_PLAYLIST_ROW_1 + row))});
+        }
+    }
+    if (!screen->queue_current_song)
+        return;
+    screen->queue_current_song = false;
+    screen->choosing_for_current = false;
+    if (!storage_can_access_playlists(storage)) {
+        playlist_report("CARD BUSY - TRY AGAIN");
+        return;
+    }
+    if (playlist_toggle(ui->playlists.current_path)) {
+        screen->saving_current = true;
+        (void)playlist_save_additions();
     }
 }
 
@@ -425,12 +541,12 @@ _Noreturn void ui_runtime_run(const ui_runtime_config_t *config) {
     uint32_t display_errors = 0u;
     uint32_t log_format_max_us = 0u;
     ui_screen_t previous_screen = ui.screen;
-    bool previous_data_mode = ui.aram_data_mode;
+    uint32_t previous_request = ui.aram_mode_request;
     uint8_t previous_hz = model_hz;
     uint32_t previous_generation = model.generation;
     bool mixed_view_window = false;
     printf("UART PERF every 5s: totals(+interval delta); render_max/buf_min since audio start; "
-           "map_tx counts completed map rectangles in home and ARAM views. TX is nonblocking.\n");
+           "map_tx counts completed map and history plots. TX is nonblocking.\n");
     printf("MAP due=scheduled opportunities; pub includes forced refreshes; busy/headroom count "
            "scheduled skips; consume=accepted copied maps; activity/scale maxima reset each report.\n");
 #endif
@@ -442,14 +558,28 @@ _Noreturn void ui_runtime_run(const ui_runtime_config_t *config) {
 #endif
             queue_dirty(&dirty_queue, (ui_dirty_t){true, true, {0, 0, UI_WIDTH, UI_HEIGHT}});
         }
-        storage_poll(storage);
-        service_visible_titles(storage, &ui, &dirty_queue);
+        if (playlist_view()->state == PLAYLIST_IDLE) {
+            storage_poll(storage);
+            service_playlist_request(storage, &ui);
+            if (playlist_view()->state == PLAYLIST_IDLE &&
+                ui.playlists.request.command == UI_PLAYLIST_NONE)
+                service_visible_titles(storage, &ui, &dirty_queue);
+        }
+        service_playlist(storage, &ui, &dirty_queue);
 
         const uint64_t now_us = time_us_64();
-        const bool new_map = visual_consumer_poll(
+        const uint32_t producer_generation = player_status_read(config->player_status).generation;
+        bool new_map = visual_consumer_poll(
             &map_consumer, &visuals->activity, &visuals->data, &ui_aram_view,
-            player_status_read(config->player_status).generation, ui.aram_mode_request,
+            producer_generation, ui.aram_mode_request,
             ui.screen == UI_SCREEN_PLAYER || ui.screen == UI_SCREEN_ARAM);
+        if (ui.screen == UI_SCREEN_SPECTRUM &&
+            spectrum_poll(&spectrum_analyzer, config->spectrum, &ui_aram_view,
+                          ui.aram_mode_request, producer_generation,
+                          producer_generation == model.generation ? model.track_frames : 0u)) {
+            ui_aram_view.sequence = ++map_consumer.revision;
+            new_map = true;
+        }
         if (new_map) {
             model.aram_sequence = ui_aram_view.sequence;
             ui.model.aram_sequence = model.aram_sequence;
@@ -495,6 +625,7 @@ _Noreturn void ui_runtime_run(const ui_runtime_config_t *config) {
                 const bool previous_tracks_visible = ui.library.tracks_visible;
                 queue_dirty(&dirty_queue,
                             ui_handle_touch(&ui, x, y, pressed, config->player_commands));
+                service_playlist_request(storage, &ui);
 
                 uint16_t requested_folder = 0u;
                 if (ui_take_folder_request(&ui, &requested_folder)) {
@@ -527,6 +658,7 @@ _Noreturn void ui_runtime_run(const ui_runtime_config_t *config) {
                 uint32_t aram_request = 0u;
                 if (ui_take_aram_mode_request(&ui, &aram_request)) {
                     aram_view_invalidate(&ui_aram_view);
+                    spectrum_discard_pending(config->spectrum);
                     visual_pipeline_set_aram_request(visuals, aram_request);
                 }
                 if (rejected_before != ui.command_rejected) {
@@ -544,11 +676,11 @@ _Noreturn void ui_runtime_run(const ui_runtime_config_t *config) {
         }
 #if PICO_SPC_UART_PERFORMANCE
         if (slice_us > gui_window_max_us) gui_window_max_us = slice_us;
-        if (ui.screen != previous_screen || ui.aram_data_mode != previous_data_mode ||
+        if (ui.screen != previous_screen || ui.aram_mode_request != previous_request ||
             model_hz != previous_hz || model.generation != previous_generation) {
             mixed_view_window = true;
             previous_screen = ui.screen;
-            previous_data_mode = ui.aram_data_mode;
+            previous_request = ui.aram_mode_request;
             previous_hz = model_hz;
             previous_generation = model.generation;
         }
@@ -572,7 +704,10 @@ _Noreturn void ui_runtime_run(const ui_runtime_config_t *config) {
                 .maps_discarded = map_consumer.discarded,
                 .activity_window_max_us = map_consumer.activity_max_us,
                 .scale_window_max_us = aram_view_scale_max_us(),
-                .requested_hz = model_hz,
+                .requested_hz = ui.screen == UI_SCREEN_WATERFALL ? 20u : model_hz,
+                .analysis = ui.screen == UI_SCREEN_VOICE_MAP ? "BRR" :
+                            ui.screen == UI_SCREEN_WATERFALL ? "Waterfall" :
+                            ui.screen == UI_SCREEN_SPECTRUM ? "Spectrum" : NULL,
                 .audio_ready = atomic_load_explicit(config->audio_ready, memory_order_acquire),
                 .data_mode = ui.aram_data_mode,
                 .mixed_view_window = mixed_view_window,
@@ -581,7 +716,8 @@ _Noreturn void ui_runtime_run(const ui_runtime_config_t *config) {
                 .storage_state = storage_state_name(storage->state),
                 .source = model.source_file,
                 .storage_error = storage->error,
-                .snapshot = visual_snapshot_ptr,
+                .snapshot = ui.screen == UI_SCREEN_VOICE_MAP || ui.screen == UI_SCREEN_WATERFALL ||
+                            ui.screen == UI_SCREEN_SPECTRUM ? NULL : visual_snapshot_ptr,
             };
             const uint32_t format_started_us = time_us_32();
             if (uart_performance_report(&performance_log, &performance_sample)) {
@@ -596,7 +732,10 @@ _Noreturn void ui_runtime_run(const ui_runtime_config_t *config) {
         }
         (void)uart_performance_poll(&performance_log, try_uart_byte, NULL, 8u);
 #endif
-        if (!display_transfer_active() && dirty_queue.count == 0u) {
+        /* A scan can take thousands of entries. Keep advancing it between
+         * touch and display polls without adding a millisecond per entry. */
+        if (!display_transfer_active() && dirty_queue.count == 0u &&
+            storage->state != STORAGE_STATE_SCANNING && playlist_view()->state == PLAYLIST_IDLE) {
             sleep_ms(1u);
         } else {
             tight_loop_contents();

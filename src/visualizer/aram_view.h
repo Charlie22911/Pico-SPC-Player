@@ -11,10 +11,16 @@
 #define ARAM_VIEW_WIDTH 256u
 #define ARAM_VIEW_HEIGHT 256u
 #define ARAM_VIEW_STRIDE (ARAM_VIEW_WIDTH / 2u)
+#define HISTORY_WIDTH 384u
+#define HISTORY_HEIGHT 160u
+#define HISTORY_STRIDE (HISTORY_WIDTH / 2u)
 
 typedef enum {
     ARAM_VIEW_ACTIVITY = 0,
     ARAM_VIEW_DATA,
+    ARAM_VIEW_VOICES,
+    ARAM_VIEW_WATERFALL,
+    ARAM_VIEW_SPECTRUM,
 } aram_view_kind_t;
 
 typedef struct {
@@ -22,12 +28,21 @@ typedef struct {
     uint32_t generation;
     uint32_t sequence;
     uint32_t request;
+    uint32_t interval;
+    uint16_t newest_row;
     aram_view_kind_t kind;
     bool valid;
 } aram_view_t;
 
 void aram_view_init(aram_view_t *view);
 void aram_view_apply(aram_view_t *view, const aram_activity_snapshot_t *snapshot);
+void aram_view_apply_voices(aram_view_t *view, const aram_activity_snapshot_t *snapshot);
+uint8_t aram_voice_color(uint8_t mask);
+void aram_view_apply_waterfall(aram_view_t *view, const aram_activity_snapshot_t *snapshot);
+/* Core 1 fills the returned packed row before it queues a display update. */
+uint8_t *aram_history_push(aram_view_t *view, aram_view_kind_t kind, uint32_t request,
+                           uint32_t generation, uint32_t interval);
+void aram_history_blit(const aram_view_t *view, ui_canvas_t *canvas, int16_t x, int16_t y);
 void aram_view_apply_data(aram_view_t *view, const aram_data_snapshot_t *snapshot);
 void aram_view_invalidate(aram_view_t *view);
 uint8_t aram_view_pixel(const aram_view_t *view, uint16_t address);

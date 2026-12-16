@@ -1,6 +1,7 @@
 #include "ui/ui.h"
 
 #include <stdint.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -8,6 +9,76 @@
 #include "spc/spc_metadata.h"
 #include "spc/software_spc_backend.h"
 #include "ui/ui_aram.h"
+#include "visualizer/spectrum.h"
+#include "visualizer/visual_request.h"
+
+static void preview_history(aram_view_t *view, aram_activity_snapshot_t *activity,
+                            uint8_t *reads, uint8_t *writes, uint8_t *executes,
+                            ui_screen_t screen) {
+    activity->request = visual_request(1u, screen == UI_SCREEN_WATERFALL ? VISUAL_WATERFALL :
+                                       VISUAL_VOICES, 0u, false);
+    if (screen == UI_SCREEN_VOICE_MAP) {
+        memset(reads, 0, ARAM_ACTIVITY_BITMAP_BYTES);
+        for (unsigned voice = 0u; voice < 8u; ++voice) {
+            const unsigned start = 320u + 357u * voice;
+            for (unsigned group = start; group < start + 48u + 9u * voice; ++group)
+                if ((group * 7u + voice) % 17u < 8u)
+                    reads[group] |= (uint8_t)(1u << voice);
+        }
+        for (unsigned group = 1350u; group < 1410u; ++group)
+            reads[group] |= 12u;
+        aram_view_apply_voices(view, activity);
+    } else {
+        for (uint32_t row = 1; row <= HISTORY_HEIGHT; ++row) {
+            memset(reads, 0, ARAM_ACTIVITY_BITMAP_BYTES);
+            memset(writes, 0, ARAM_ACTIVITY_BITMAP_BYTES);
+            memset(executes, 0, ARAM_ACTIVITY_BITMAP_BYTES);
+            aram_activity_mark(executes, 0x0200u);
+            aram_activity_mark(writes, 0x0600u);
+            aram_activity_mark(reads, 0x0600u);
+            for (uint32_t i = 0; i < 7u; ++i) {
+                const uint32_t period = 17u + i * 3u;
+                const uint32_t tick = (row + i * 5u) % period;
+                if (tick < period - 4u)
+                    aram_activity_mark(reads, (uint16_t)((30u + i * 28u + tick / 3u) << 8u));
+            }
+            aram_activity_mark(writes, (uint16_t)((215u + row % 32u) << 8u));
+            activity->interval = row;
+            aram_view_apply_waterfall(view, activity);
+        }
+    }
+}
+
+static void preview_spectrum(aram_view_t *view) {
+    static spectrum_analyzer_t analyzer;
+    static spectrum_tap_t tap;
+    static pcm_queue_t queue;
+    static uint32_t frames[PCM_BLOCK_FRAMES];
+    const uint32_t request = visual_request(1u, VISUAL_SPECTRUM, 0u, false);
+    const unsigned blocks_per_row = SPECTRUM_FRAMES / PCM_BLOCK_FRAMES;
+    spectrum_tap_init(&tap);
+    pcm_queue_init(&queue);
+    pcm_block_info_t info = {.generation = 1u};
+    for (unsigned i = 0; i < 2u; ++i)
+        (void)pcm_queue_write_block(&queue, frames, &info);
+    for (unsigned block = 0u; block < HISTORY_HEIGHT * blocks_per_row; ++block) {
+        const unsigned row = block / blocks_per_row;
+        for (unsigned i = 0u; i < PCM_BLOCK_FRAMES; ++i) {
+            const unsigned t = i + block * PCM_BLOCK_FRAMES;
+            const double phase = 6.283185307179586 * (double)(t % 1024u) / 1024.0;
+            const double bass = sin(phase * (6u + row / 10u % 7u)) * 15000.0;
+            const double lead = sin(phase * (23u + row / 6u % 19u)) * 5500.0;
+            const double harmony = sin(phase * (75u + row / 14u % 13u)) * 1300.0;
+            const double treble = sin(phase * (180u + row / 8u % 40u)) * 760.0;
+            const int16_t left = (int16_t)(bass + lead + harmony + treble);
+            const int16_t right = (int16_t)(bass - lead * 0.7 + harmony - treble);
+            frames[i] = pcm_pack_i2s(left, right);
+        }
+        info.track_frame_end += PCM_BLOCK_FRAMES;
+        spectrum_offer(&tap, request, frames, &info, &queue);
+        (void)spectrum_poll(&analyzer, &tap, view, request, 1u, info.track_frame_end);
+    }
+}
 
 static void write_u16(FILE *file, uint16_t value) {
     fputc((int)(value & 0xffu), file);
@@ -108,7 +179,7 @@ int main(int argc, char **argv) {
         return 2;
     const unsigned long screen = argc >= 3 ? strtoul(argv[2], NULL, 10) : 0u;
     const unsigned long variant = argc >= 4 ? strtoul(argv[3], NULL, 10) : 0u;
-    if (screen > (unsigned long)UI_SCREEN_VOLUME)
+    if (screen > (unsigned long)UI_SCREEN_PLAYLIST_NAME)
         return 2;
 
     size_t spc_size = 0u;
@@ -129,10 +200,10 @@ int main(int argc, char **argv) {
     };
     spc_metadata_t metadata = {
         .has_id666 = true,
-        .title = "Cast List (Looped)",
-        .game = "Super Mario World",
-        .artist = "Koji Kondo",
-        .dumper = "KungFuFurby",
+        .title = "Moonlit Harbor",
+        .game = "Demo Soundtrack",
+        .artist = "Example Artist",
+        .dumper = "Preview Fixture",
     };
     if (spc_image != NULL && !spc_metadata_parse(spc_image, spc_size, &metadata)) {
         free(pixels);
@@ -200,13 +271,20 @@ int main(int argc, char **argv) {
     aram_view_t aram_view;
     aram_view_init(&aram_view);
     aram_view_apply(&aram_view, &activity_snapshot);
+    if (screen == UI_SCREEN_VOICE_MAP || screen == UI_SCREEN_WATERFALL)
+        preview_history(&aram_view, &activity_snapshot, aram_read, aram_write, aram_execute,
+                        (ui_screen_t)screen);
+    if (screen == UI_SCREEN_SPECTRUM)
+        preview_spectrum(&aram_view);
     if ((screen == (unsigned long)UI_SCREEN_PLAYER ||
          screen == (unsigned long)UI_SCREEN_ARAM) &&
         variant != 0u)
         apply_aram_data(&aram_view, spc_image != NULL ? aram_data : NULL);
 
     spc_library_catalog_t catalog;
-    spc_library_init(&catalog);
+    spc_folder_entry_t folders[4];
+    spc_track_entry_t tracks[3];
+    spc_library_init(&catalog, folders, 4u, tracks, 3u);
     (void)spc_library_add_folder(&catalog, "Chrono Trigger", false);
     (void)spc_library_add_folder(&catalog, "Donkey Kong Country 2", false);
     (void)spc_library_add_folder(&catalog, "Super Mario World", false);
@@ -221,7 +299,19 @@ int main(int argc, char **argv) {
                                 false);
     spc_library_sort_tracks(&catalog);
 
-    const char *source_file = spc_image == NULL ? "Super Mario World - Cast List (Looped).spc"
+    playlist_track_t playlist_tracks[] = {
+        {.path = "/Soundtracks/Chrono Trigger/001 - Presentiment.spc"},
+        {.path = "/Soundtracks/Demo Soundtrack/Moonlit Harbor.spc"},
+        {.path = "/Soundtracks/Demo Soundtrack/Morning Ferry.spc"},
+    };
+    const playlist_view_t playlists = {
+        .index = {{.name = "NIGHT DRIVE", .occupied = true},
+                  {.name = "FAVORITES", .occupied = true},
+                  {.name = "QUIET TRACKS", .occupied = true}},
+        .tracks = playlist_tracks, .id = 1u, .indexed = true, .opened = true,
+        .count = 3u, .saved_count = 3u, .capacity = PLAYLIST_TRACK_LIMIT, .cursor = 1u,
+    };
+    const char *source_file = spc_image == NULL ? "Moonlit Harbor.spc"
                                                 : filename_from_path(argv[4]);
     const ui_model_t model = {
         .player_ready = true,
@@ -254,6 +344,10 @@ int main(int argc, char **argv) {
         .source_embedded = false,
         .measured_aram_hz_x10 = 600u,
         .visualizer_hz = 60u,
+        .playlist = &playlists,
+        .playlists_available = true,
+        .current_sd_path = playlist_tracks[1].path,
+        .library_root = "/Soundtracks",
         .library =
             {
                 .catalog = &catalog,
@@ -266,6 +360,20 @@ int main(int argc, char **argv) {
     ui_t ui;
     ui_init(&ui, &model);
     ui.screen = (ui_screen_t)screen;
+    if (screen == UI_SCREEN_VOICE_MAP || screen == UI_SCREEN_WATERFALL ||
+        screen == UI_SCREEN_SPECTRUM)
+        ui.aram_mode_request = aram_view.request;
+    if (screen == UI_SCREEN_PLAYLIST_NAME)
+        strcpy(ui.playlists.name, "NIGHT DRIVE");
+    if (screen == UI_SCREEN_PLAYLIST_TRACKS) {
+        ui.playlists.label_count = 3u;
+        ui.playlists.label_types[0] = PLAYLIST_LABEL_TITLE;
+        ui.playlists.label_types[1] = PLAYLIST_LABEL_TITLE;
+        ui.playlists.label_types[2] = PLAYLIST_LABEL_TITLE;
+        strcpy(ui.playlists.labels[0], "Presentiment");
+        strcpy(ui.playlists.labels[1], "Moonlit Harbor");
+        strcpy(ui.playlists.labels[2], "Morning Ferry");
+    }
     if ((ui.screen == UI_SCREEN_PLAYER || ui.screen == UI_SCREEN_ARAM) && variant != 0u) {
         ui.aram_data_mode = true;
         ui.aram_mode_request = 1u;
@@ -320,8 +428,10 @@ int main(int argc, char **argv) {
                                       (ui.screen == UI_SCREEN_PLAYER ||
                                        ui.screen == UI_SCREEN_ARAM) &&
                                       (inside(data_map, x, y) || inside(data_scale, x, y));
-            const uint16_t pixel =
-                data_palette ? ui_aram_data_palette_rgb565[index] : ui_palette_rgb565[index];
+            const bool spectrum_palette = ui.screen == UI_SCREEN_SPECTRUM &&
+                (inside(UI_HISTORY_PLOT, x, y) || inside(UI_SPECTRUM_SCALE, x, y));
+            const uint16_t pixel = data_palette || spectrum_palette ?
+                                   ui_aram_data_palette_rgb565[index] : ui_palette_rgb565[index];
             fputc((int)((pixel & 31u) * 255u / 31u), output);
             fputc((int)(((pixel >> 5u) & 63u) * 255u / 63u), output);
             fputc((int)(((pixel >> 11u) & 31u) * 255u / 31u), output);

@@ -9,6 +9,7 @@
 #include "spc/spc_snapshot.h"
 #include "ui_draw.h"
 #include "ui_library.h"
+#include "ui_playlist.h"
 #include "ui_touch.h"
 #include "visualizer/aram_view.h"
 
@@ -47,6 +48,10 @@ typedef struct {
     uint16_t measured_aram_hz_x10;
     uint8_t visualizer_hz;
     ui_library_model_t library;
+    const playlist_view_t *playlist;
+    const char *current_sd_path;
+    const char *library_root;
+    bool playlists_available;
 } ui_model_t;
 
 typedef struct {
@@ -55,7 +60,7 @@ typedef struct {
     ui_rect_t rect;
 } ui_dirty_t;
 
-typedef struct {
+typedef struct ui {
     ui_screen_t screen;
     ui_target_t pressed_target;
     ui_touch_t touch;
@@ -65,6 +70,7 @@ typedef struct {
     uint8_t voice_number;
     uint8_t dsp_page;
     ui_library_t library;
+    ui_playlist_t playlists;
     bool folder_request_pending;
     uint16_t requested_folder;
     bool track_request_pending;

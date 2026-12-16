@@ -20,6 +20,7 @@ typedef struct {
     uint8_t read[ARAM_ACTIVITY_BITMAP_BYTES];
     uint8_t write[ARAM_ACTIVITY_BITMAP_BYTES];
     uint8_t execute[ARAM_ACTIVITY_BITMAP_BYTES];
+    uint32_t interval;
     uint32_t generation;
     uint32_t sequence;
     uint32_t request;
@@ -37,6 +38,7 @@ typedef struct {
     const uint8_t *read;
     const uint8_t *write;
     const uint8_t *execute;
+    uint32_t interval;
     uint32_t generation;
     uint32_t sequence;
     uint32_t request;

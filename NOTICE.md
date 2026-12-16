@@ -9,15 +9,16 @@ The firmware includes Shay Green's `snes_spc` emulator from commit
 are retained in `third_party/snes_spc/`; a copy of the license is in
 `LICENSES/LGPL-2.1.txt`.
 
-Local changes add copy-only DSP/voice snapshots and compile-time optional ARAM activity and Data
-heatmap hooks, plus optional SRAM placement of the DSP loop and SPC interpreter in Pico firmware.
+Local changes add copy-only DSP/voice snapshots, optional ARAM activity, per-voice BRR read
+tracing and Data heatmap hooks, plus optional SRAM placement of the DSP loop and SPC interpreter
+in Pico firmware.
 The modifications do not expose live emulator storage. Binary redistributors must
 retain the applicable notices and satisfy the LGPL source and relinking requirements.
 
 ## FatFs
 
-The firmware includes ChaN's FatFs R0.15 patch 1, configured for one read-only FAT12/16/32 volume
-with 512-byte sectors, code page 437, bounded long filenames, and no exFAT. Its permissive notice
+The firmware includes ChaN's FatFs R0.15 patch 1, configured for one FAT12/16/32 or
+exFAT volume with 512-byte sectors, CP437 short names, and UTF-8 long filenames. Its permissive notice
 is retained in each imported source and in `LICENSES/FatFs.txt`.
 
 ## Waveshare board drivers

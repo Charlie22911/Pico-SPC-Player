@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.0-rc.1 - 2026-12-16
+
+- Added FAT32 and exFAT playlist saves, on-screen naming, batch selection, and manual track
+  navigation.
+- Added UTF-8 filesystem paths, GPT support, and PSRAM-backed catalogs for up to 4,096 games
+  and 2,048 tracks per game. Added A–Z navigation and the optional `/Soundtracks` layout.
+- Added per-voice BRR tracing, ARAM Waterfall, and a stereo spectrogram.
+- Updated the user guide and interface gallery with firmware-rendered images.
+- I verified large-library browsing and playlist recovery with host filesystem images. Physical
+  SD write behavior remains part of release-candidate testing.
+
 ## 0.1.2 - 2026-09-30
 
 - Converted Activity bitmaps eight addresses at a time while preserving colors and fading.

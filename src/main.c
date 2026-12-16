@@ -27,6 +27,7 @@ static player_t player;
 
 static storage_t storage_manager;
 static visual_pipeline_t visual_pipeline;
+static spectrum_tap_t spectrum_tap;
 
 static spc_metadata_t embedded_metadata;
 static ui_runtime_config_t ui_runtime;
@@ -66,10 +67,10 @@ int main(void) {
         }
     }
 
-    storage_init(&storage_manager);
     atomic_init(&audio_ready, false);
     player_command_queue_init(&player_commands);
     visual_pipeline_init(&visual_pipeline, 60u);
+    spectrum_tap_init(&spectrum_tap);
 
     const size_t embedded_size = embedded_spc_size();
 #if PICO_SPC_HAS_EMBEDDED
@@ -83,6 +84,7 @@ int main(void) {
 
     const char *error = player_init_idle(&player, embedded_spc_start, embedded_size,
                                          &player_commands, &player_shared);
+    storage_init(&storage_manager, board.psram_capacity_bytes);
     player_bind_storage_mailbox(&player, &storage_manager.mailbox);
     visual_pipeline_bind_backend(&visual_pipeline, player.backend);
     printf("Player idle: embedded bytes=%u init=%s\n", (unsigned)embedded_size,
@@ -96,6 +98,7 @@ int main(void) {
         .player_status = &player_shared,
         .audio_ready = &audio_ready,
         .visuals = &visual_pipeline,
+        .spectrum = &spectrum_tap,
         .embedded_metadata = embedded_size != 0u ? &embedded_metadata : NULL,
         .embedded_size = embedded_size,
         .embedded_basename = EMBEDDED_SPC_BASENAME,
@@ -125,6 +128,8 @@ int main(void) {
             i2s_output_report_render_time(time_us_32() - render_started_us);
             if (pcm_queue_write_block(&pcm_queue, block, &block_info)) {
                 visual_pipeline_service(&visual_pipeline, &player, &pcm_queue, true);
+                spectrum_offer(&spectrum_tap, visual_pipeline.processed_aram_request,
+                               block, &block_info, &pcm_queue);
             }
         } else {
             /* Forced requests are serviced here only when the audio queue has headroom. */

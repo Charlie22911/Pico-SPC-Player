@@ -9,6 +9,7 @@
 #include "ui_pages.h"
 #include "ui_player.h"
 #include "ui_voices.h"
+#include "visualizer/visual_request.h"
 
 static void copy_marquee_title(ui_t *ui) {
     const char *title = ui_track_title(ui);
@@ -119,6 +120,13 @@ void ui_render(const ui_t *ui, ui_canvas_t *canvas) {
     case UI_SCREEN_ARAM:
         ui_aram_draw(ui, canvas);
         break;
+    case UI_SCREEN_VOICE_MAP:
+        ui_voice_map_draw(ui, canvas);
+        break;
+    case UI_SCREEN_WATERFALL:
+    case UI_SCREEN_SPECTRUM:
+        ui_history_draw(ui, canvas);
+        break;
     case UI_SCREEN_VOICES: {
         const uint32_t voice_validity =
             SPC_SNAPSHOT_VALID_DSP_REGISTERS | SPC_SNAPSHOT_VALID_VOICE_INTERNALS;
@@ -152,6 +160,13 @@ void ui_render(const ui_t *ui, ui_canvas_t *canvas) {
     case UI_SCREEN_LIBRARY:
         ui_library_draw(canvas, &ui->model.library, &ui->library, ui->pressed_target);
         break;
+    case UI_SCREEN_LIBRARY_JUMP:
+        ui_library_draw_jump(canvas, &ui->model.library, ui->pressed_target);
+        break;
+    case UI_SCREEN_PLAYLISTS:
+    case UI_SCREEN_PLAYLIST_TRACKS:
+    case UI_SCREEN_PLAYLIST_NAME:
+        break;
     case UI_SCREEN_SETTINGS:
         ui_settings_draw(ui, canvas);
         break;
@@ -161,6 +176,7 @@ void ui_render(const ui_t *ui, ui_canvas_t *canvas) {
     default:
         break;
     }
+    ui_playlist_draw(ui, canvas);
     draw_transport(ui, canvas);
 }
 
@@ -173,7 +189,18 @@ void ui_render_dirty(const ui_t *ui, ui_canvas_t *canvas, ui_dirty_t dirty) {
         return;
     }
     ui_canvas_set_clip(canvas, dirty.rect);
-    ui_render(ui, canvas);
+    /* Routine scroll updates only copy the retained packed rows. Skip the
+     * background clear and all page drawing when the plot covers the clip. */
+    const aram_view_t *view = ui->model.aram_view;
+    if ((ui->screen == UI_SCREEN_WATERFALL || ui->screen == UI_SCREEN_SPECTRUM) &&
+        dirty.rect.x == UI_HISTORY_PLOT.x && dirty.rect.y == UI_HISTORY_PLOT.y &&
+        dirty.rect.width == UI_HISTORY_PLOT.width && dirty.rect.height == UI_HISTORY_PLOT.height &&
+        ui->model.has_track && view != NULL && view->valid &&
+        view->generation == ui->model.generation && view->request == ui->aram_mode_request &&
+        view->kind == (ui->screen == UI_SCREEN_SPECTRUM ? ARAM_VIEW_SPECTRUM : ARAM_VIEW_WATERFALL))
+        aram_history_blit(view, canvas, UI_HISTORY_PLOT.x, UI_HISTORY_PLOT.y);
+    else
+        ui_render(ui, canvas);
     ui_canvas_reset_clip(canvas);
 }
 
@@ -183,43 +210,84 @@ static bool enqueue(ui_t *ui, player_command_queue_t *commands, player_command_t
     return accepted;
 }
 
-static void request_aram_mode(ui_t *ui, bool data_mode) {
+static void request_visual(ui_t *ui, visual_mode_t mode, unsigned voice, bool data_mode) {
     ++ui->aram_mode_serial;
     if (ui->aram_mode_serial == 0u)
         ++ui->aram_mode_serial;
     ui->aram_data_mode = data_mode;
-    ui->aram_mode_request = (ui->aram_mode_serial << 1u) | (data_mode ? 1u : 0u);
+    ui->aram_mode_request = visual_request(ui->aram_mode_serial, mode, voice, data_mode);
     ui->aram_mode_request_pending = true;
 }
 
-static void leave_player_aram_data(ui_t *ui) {
-    if (ui->screen == UI_SCREEN_PLAYER && ui->aram_data_mode)
-        request_aram_mode(ui, false);
+static void leave_visual(ui_t *ui) {
+    if (ui->aram_data_mode || ui->screen == UI_SCREEN_ARAM ||
+        visual_mode(ui->aram_mode_request) != VISUAL_MAP)
+        request_visual(ui, VISUAL_MAP, 0u, false);
 }
 
 static bool activate(ui_t *ui, ui_target_t target, player_command_queue_t *commands) {
+    if (target == UI_TARGET_CLOSE && ui->screen == UI_SCREEN_VOLUME && ui->playlists.volume_open) {
+        ui->screen = ui->playlists.return_from_volume;
+        ui->playlists.volume_open = false;
+        return true;
+    }
+    if (target >= UI_TARGET_PLAYLISTS ||
+        (target == UI_TARGET_CLOSE &&
+         (ui->screen >= UI_SCREEN_PLAYLISTS ||
+          (ui->screen == UI_SCREEN_LIBRARY && ui->playlists.adding))))
+        return ui_playlist_activate(ui, target);
+    if (target >= UI_TARGET_LIBRARY_JUMP_FIRST && target <= UI_TARGET_LIBRARY_JUMP_LAST) {
+        if (!ui_library_jump(&ui->library, &ui->model.library, target))
+            return false;
+        ui->screen = UI_SCREEN_LIBRARY;
+        return true;
+    }
+    if (target >= UI_TARGET_TRACE_1 && target <= UI_TARGET_TRACE_8) {
+        const unsigned voice = (unsigned)target - UI_TARGET_TRACE_1 + 1u;
+        const bool selected = visual_voice_filter(ui->aram_mode_request) == (1u << (voice - 1u));
+        request_visual(ui, VISUAL_VOICES, selected ? 0u : voice, false);
+        return true;
+    }
     switch (target) {
     case UI_TARGET_VIEW:
-        leave_player_aram_data(ui);
+        leave_visual(ui);
         ui->screen = UI_SCREEN_VIEW_MENU;
         return true;
     case UI_TARGET_CLOSE:
-        if (ui->screen == UI_SCREEN_ARAM)
-            request_aram_mode(ui, false);
-        ui->screen = ui->screen == UI_SCREEN_VOICE_DETAIL ? UI_SCREEN_VOICES : UI_SCREEN_PLAYER;
+        leave_visual(ui);
+        if (ui->screen == UI_SCREEN_LIBRARY_JUMP)
+            ui->screen = UI_SCREEN_LIBRARY;
+        else
+            ui->screen = ui->screen == UI_SCREEN_VOICE_DETAIL ? UI_SCREEN_VOICES : UI_SCREEN_PLAYER;
         return true;
     case UI_TARGET_VOLUME:
-        if (ui->screen == UI_SCREEN_ARAM)
-            request_aram_mode(ui, false);
-        leave_player_aram_data(ui);
+        if (ui->playlists.adding || ui->screen >= UI_SCREEN_PLAYLISTS) {
+            if (ui->model.playlist->state != PLAYLIST_IDLE)
+                return false;
+            ui->playlists.return_from_volume = ui->screen;
+            ui->playlists.volume_open = true;
+        }
+        leave_visual(ui);
         ui->screen = UI_SCREEN_VOLUME;
         return true;
     case UI_TARGET_ARAM:
-        request_aram_mode(ui, false);
+        request_visual(ui, VISUAL_MAP, 0u, false);
         ui->screen = UI_SCREEN_ARAM;
         return true;
     case UI_TARGET_ARAM_MAP:
-        request_aram_mode(ui, !ui->aram_data_mode);
+        request_visual(ui, VISUAL_MAP, 0u, !ui->aram_data_mode);
+        return true;
+    case UI_TARGET_VOICE_MAP:
+        request_visual(ui, VISUAL_VOICES, 0u, false);
+        ui->screen = UI_SCREEN_VOICE_MAP;
+        return true;
+    case UI_TARGET_WATERFALL:
+        request_visual(ui, VISUAL_WATERFALL, 0u, false);
+        ui->screen = UI_SCREEN_WATERFALL;
+        return true;
+    case UI_TARGET_SPECTRUM:
+        request_visual(ui, VISUAL_SPECTRUM, 0u, false);
+        ui->screen = UI_SCREEN_SPECTRUM;
         return true;
     case UI_TARGET_VOICES:
         ui->screen = UI_SCREEN_VOICES;
@@ -267,9 +335,20 @@ static bool activate(ui_t *ui, ui_target_t target, player_command_queue_t *comma
     case UI_TARGET_LIBRARY_BACK:
     case UI_TARGET_LIBRARY_PREV:
     case UI_TARGET_LIBRARY_NEXT: {
+        if (target == UI_TARGET_LIBRARY_BACK && !ui->library.tracks_visible &&
+            !ui->model.library.show_embedded && ui->model.library.state != UI_LIBRARY_LOADING &&
+            ui->model.library.catalog != NULL && ui->model.library.catalog->folder_count != 0u) {
+            ui->screen = UI_SCREEN_LIBRARY_JUMP;
+            return true;
+        }
         const ui_library_action_t action =
             ui_library_activate(&ui->library, &ui->model.library, target);
         if (action.track_selected) {
+            if (ui->playlists.adding) {
+                ui->playlists.request.command = UI_PLAYLIST_TOGGLE;
+                ui->playlists.request.track = action.track;
+                return true;
+            }
             ui->requested_track = action.track;
             ui->track_request_pending = true;
         }
@@ -287,7 +366,7 @@ static bool activate(ui_t *ui, ui_target_t target, player_command_queue_t *comma
             if (ui->model.library.show_embedded) {
                 (void)enqueue(ui, commands, (player_command_t){PLAYER_COMMAND_LOAD_EMBEDDED, 0u});
             } else {
-                leave_player_aram_data(ui);
+                leave_visual(ui);
                 ui->screen = UI_SCREEN_LIBRARY;
                 return true;
             }
@@ -405,6 +484,8 @@ ui_dirty_t ui_update_animation(ui_t *ui, uint32_t animation_ms) {
         ui_library_update_offsets(&ui->library, &ui->model.library)) {
         include_dirty(&dirty, (ui_rect_t){12, 146, 426, 282});
     }
+    if (ui_playlist_animate(ui, animation_ms))
+        include_dirty(&dirty, (ui_rect_t){12, 148, 426, 196});
     return dirty;
 }
 

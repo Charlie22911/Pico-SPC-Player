@@ -290,7 +290,7 @@ inline void SPC_DSP::decode_brr( voice_t* v )
 	// Arrange the four input nybbles in 0xABCD order for easy decoding
 	int const next_addr = (v->brr_addr + v->brr_offset + 1) & 0xFFFF;
 	#if SPC_ENABLE_ARAM_VISUALIZER
-		visual_mark_read( next_addr );
+		visual_mark_brr( next_addr, v->vbit );
 	#endif
 	int nybbles = m.t_brr_byte * 0x100 + m.ram [next_addr];
 	
@@ -421,8 +421,8 @@ inline VOICE_CLOCK( V3b )
 	// Read BRR header and byte
 	int const byte_addr = (v->brr_addr + v->brr_offset) & 0xFFFF;
 	#if SPC_ENABLE_ARAM_VISUALIZER
-		visual_mark_read( byte_addr );
-		visual_mark_read( v->brr_addr );
+		visual_mark_brr( byte_addr, v->vbit );
+		visual_mark_brr( v->brr_addr, v->vbit );
 	#endif
 	m.t_brr_byte   = m.ram [byte_addr];
 	m.t_brr_header = m.ram [v->brr_addr]; // brr_addr doesn't need masking

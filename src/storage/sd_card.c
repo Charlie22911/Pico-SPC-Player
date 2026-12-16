@@ -16,6 +16,7 @@
 #define SD_INIT_TIMEOUT_MS 1500u
 #define SD_READY_TIMEOUT_MS 100u
 #define SD_DATA_TIMEOUT_MS 250u
+#define SD_WRITE_TIMEOUT_MS 500u
 
 static bool card_present;
 static bool card_ready;
@@ -148,7 +149,9 @@ static bool read_failure(void) {
 }
 
 bool sd_card_read_blocks(uint32_t first_lba, uint8_t *destination, uint32_t block_count) {
-    if (!card_ready || destination == NULL || block_count == 0u)
+    if (!card_ready || destination == NULL || block_count == 0u ||
+        block_count - 1u > (block_addressing ? UINT32_MAX : UINT32_MAX / 512u) ||
+        first_lba > (block_addressing ? UINT32_MAX : UINT32_MAX / 512u) - (block_count - 1u))
         return false;
     for (uint32_t block = 0u; block < block_count; ++block) {
         const uint32_t lba = first_lba + block;
@@ -174,6 +177,51 @@ bool sd_card_read_blocks(uint32_t first_lba, uint8_t *destination, uint32_t bloc
         (void)transfer(0xffu);
         (void)transfer(0xffu);
         deselect();
+    }
+    return true;
+}
+
+bool sd_card_sync(void) {
+    if (!card_ready || !select_card())
+        return false;
+    /* CMD13 reports deferred programming errors after the busy period. */
+    const uint8_t r1 = send_command_selected(13u, 0u, 0x01u);
+    const uint8_t status = transfer(0xffu);
+    deselect();
+    return r1 == 0u && status == 0u;
+}
+
+bool sd_card_write_blocks(uint32_t first_lba, const uint8_t *source, uint32_t block_count) {
+    const uint32_t max_lba = block_addressing ? UINT32_MAX : UINT32_MAX / 512u;
+    if (!card_ready || source == NULL || block_count == 0u ||
+        block_count - 1u > max_lba || first_lba > max_lba - (block_count - 1u))
+        return false;
+    for (uint32_t block = 0u; block < block_count; ++block) {
+        const uint32_t lba = first_lba + block;
+        if (!select_card())
+            return false;
+        const uint32_t argument = block_addressing ? lba : lba * 512u;
+        bool written = false;
+        if (send_command_selected(24u, argument, 0x01u) == 0u) {
+            (void)transfer(0xffu);
+            (void)transfer(0xfeu);
+            (void)spi_write_blocking(SD_SPI, source + block * 512u, 512u);
+            (void)transfer(0xffu);
+            (void)transfer(0xffu);
+            uint8_t response = 0xffu;
+            for (unsigned i = 0u; i < 10u && response == 0xffu; ++i)
+                response = transfer(0xffu);
+            const absolute_time_t deadline = make_timeout_time_ms(SD_WRITE_TIMEOUT_MS);
+            do {
+                if (transfer(0xffu) == 0xffu) {
+                    written = (response & 0x1fu) == 0x05u;
+                    break;
+                }
+            } while (!time_reached(deadline));
+        }
+        deselect();
+        if (!written || !sd_card_sync())
+            return false;
     }
     return true;
 }

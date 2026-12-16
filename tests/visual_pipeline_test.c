@@ -9,6 +9,12 @@ struct software_spc_backend {
     uint8_t unused;
 };
 
+void software_spc_set_voice_trace(software_spc_backend_t *backend, uint8_t *trace, uint8_t filter) {
+    (void)backend;
+    (void)trace;
+    (void)filter;
+}
+
 void software_spc_set_aram_visualizer(software_spc_backend_t *backend, uint8_t *read_bitmap,
                                       uint8_t *write_bitmap, uint8_t *execute_bitmap) {
     (void)backend;

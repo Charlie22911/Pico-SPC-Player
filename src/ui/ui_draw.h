@@ -46,5 +46,7 @@ void ui_draw_text_clipped(ui_canvas_t *canvas, ui_rect_t bounds, const char *tex
                           uint8_t color);
 void ui_draw_button(ui_canvas_t *canvas, ui_rect_t rect, const char *label, bool selected,
                     bool pressed);
+void ui_draw_button_scaled(ui_canvas_t *canvas, ui_rect_t rect, const char *label, bool selected,
+                           bool pressed, uint8_t scale);
 
 #endif

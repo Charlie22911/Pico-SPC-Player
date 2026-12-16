@@ -31,13 +31,18 @@ because the preceding report was still queued or formatting did not fit.
 | `a_drop`, `v_drop` | Audio status and DSP/voice snapshot queue drops; these are separate from audio underruns. |
 | `render_max`, `buf_min` | Worst render time and minimum queued audio frames since audio started. A 256-frame block has an 8,000 us budget. |
 | `gui_max`, `gui_window_max` | Lifetime and interval maximum UI-loop work times. These are maxima, not average frame times. |
-| `transfers`, `maps`, `map_tx` | Completed display transfers, completed map transfers, and map transfer rate over the interval. Map counts cover both home and full-screen views. |
+| `transfers`, `maps`, `map_tx` | Completed display transfers, completed map or history plot transfers, and their rate over the interval. |
 | `last`, `max`, `errors` | Latest and worst display-transfer durations and cumulative display errors. |
 | `due`, `pub`, `busy`, `headroom` | Scheduled map opportunities, successful publications, occupied-buffer skips, and insufficient-audio-headroom skips. |
 | `consume`, `discard` | Accepted map publications and rejected stale or irrelevant snapshots. |
 | `activity_window_max`, `scale_window_max` | Interval maximum Activity conversion and map scaling times. |
 | `STORAGE` | Card state, current file, storage error, and log-formatting maximum. |
 | `ECHO` | Copied DSP echo state for the current playback generation, including enable mask, address, size, feedback, and output volumes. |
+
+Waterfall targets 20 rows per second. Spectrum analyzes 1,024 stereo frames per row
+(31.25 rows per second). Its `requested` field indicates the UI polling rate. Spectrum
+uses a separate PCM queue, so the ARAM publication counters stay idle. Voice Map,
+Waterfall and Spectrum suspend DSP register snapshots.
 
 Compare stable intervals using the same track positions and settings. A mixed window's
 rate includes more than one view. Counters can include startup events, so use the

@@ -76,6 +76,7 @@ public:
 	void copy_visual_state( uint8_t registers [register_count],
 	                        visual_voice_t voices [voice_count] ) const;
 	void set_aram_visualizer( uint8_t* read_bitmap, uint8_t* write_bitmap );
+	void set_voice_trace( uint8_t* trace, uint8_t filter );
 
 	// Returns non-zero if new key-on events occurred since last call
 	bool check_kon();
@@ -138,6 +139,9 @@ private:
 	#if SPC_ENABLE_ARAM_VISUALIZER
 		uint8_t* visual_read_bitmap;
 		uint8_t* visual_write_bitmap;
+		uint8_t* visual_voice_trace;
+		uint8_t visual_voice_filter;
+		void visual_mark_brr( unsigned addr, unsigned voice );
 		void visual_mark_read( unsigned addr );
 		void visual_mark_write( unsigned addr );
 	#endif
@@ -284,13 +288,40 @@ inline void SPC_DSP::set_aram_visualizer(
 	#if SPC_ENABLE_ARAM_VISUALIZER
 		visual_read_bitmap = read_bitmap;
 		visual_write_bitmap = write_bitmap;
+		visual_voice_trace = 0;
+		visual_voice_filter = 0;
 	#else
 		(void) read_bitmap;
 		(void) write_bitmap;
 	#endif
 }
 
+inline void SPC_DSP::set_voice_trace( uint8_t* trace, uint8_t filter )
+{
+	#if SPC_ENABLE_ARAM_VISUALIZER
+		visual_voice_trace = trace;
+		visual_voice_filter = filter;
+	#else
+		(void) trace;
+		(void) filter;
+	#endif
+}
+
 #if SPC_ENABLE_ARAM_VISUALIZER
+inline void SPC_DSP::visual_mark_brr( unsigned addr, unsigned voice )
+{
+	if ( !visual_voice_trace )
+	{
+		visual_mark_read( addr );
+		return;
+	}
+	addr &= 0xFFFFu;
+	if ( !visual_voice_filter )
+		visual_voice_trace [addr >> 4] |= voice;
+	else if ( visual_voice_filter & voice )
+		visual_voice_trace [addr >> 3] |= 1u << (addr & 7);
+}
+
 inline void SPC_DSP::visual_mark_read( unsigned addr )
 {
 	if ( visual_read_bitmap )

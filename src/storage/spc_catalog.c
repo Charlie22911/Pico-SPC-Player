@@ -1,10 +1,16 @@
 #include "spc_catalog.h"
 
 #include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
 
 static char ascii_lower(char value) {
     return value >= 'A' && value <= 'Z' ? (char)(value + ('a' - 'A')) : value;
+}
+
+static unsigned folder_initial(const char *name) {
+    const unsigned key = (unsigned char)ascii_lower(name[0]);
+    return key >= 'a' && key <= 'z' ? key : 0u;
 }
 
 static int ascii_case_compare(const char *left, const char *right) {
@@ -21,7 +27,7 @@ static int ascii_case_compare(const char *left, const char *right) {
 static bool valid_component(const char *name) {
     const size_t length = name == NULL ? 0u : strlen(name);
     return length != 0u && length < SPC_LFN_CAPACITY && strchr(name, '/') == NULL &&
-           strchr(name, '\\') == NULL;
+           strchr(name, '\\') == NULL && strchr(name, '?') == NULL;
 }
 
 static bool has_spc_extension(const char *name) {
@@ -30,11 +36,18 @@ static bool has_spc_extension(const char *name) {
            ascii_lower(name[length - 2u]) == 'p' && ascii_lower(name[length - 1u]) == 'c';
 }
 
-void spc_library_init(spc_library_catalog_t *catalog) {
+void spc_library_init(spc_library_catalog_t *catalog, spc_folder_entry_t *folders,
+                      uint16_t folder_capacity, spc_track_entry_t *tracks,
+                      uint16_t track_capacity) {
     if (catalog == NULL)
         return;
-    *catalog = (spc_library_catalog_t){0};
-    catalog->open_folder = UINT16_MAX;
+    *catalog = (spc_library_catalog_t){
+        .folders = folders,
+        .tracks = tracks,
+        .folder_capacity = folder_capacity,
+        .track_capacity = track_capacity,
+        .open_folder = UINT16_MAX,
+    };
 }
 
 spc_catalog_result_t spc_library_add_folder(spc_library_catalog_t *catalog, const char *name,
@@ -43,11 +56,8 @@ spc_catalog_result_t spc_library_add_folder(spc_library_catalog_t *catalog, cons
         return SPC_CATALOG_INVALID;
     if (hidden_or_system || name[0] == '.')
         return SPC_CATALOG_IGNORED;
-    for (uint16_t i = 0u; i < catalog->folder_count; ++i) {
-        if (ascii_case_compare(catalog->folders[i].name, name) == 0)
-            return SPC_CATALOG_IGNORED;
-    }
-    if (catalog->folder_count >= SPC_FOLDER_CAPACITY) {
+    /* A mounted FAT directory already enforces unique names. */
+    if (catalog->folder_count >= catalog->folder_capacity) {
         catalog->folder_overflow = true;
         return SPC_CATALOG_FULL;
     }
@@ -75,7 +85,7 @@ spc_catalog_result_t spc_library_add_track(spc_library_catalog_t *catalog, const
         return SPC_CATALOG_IGNORED;
     if (file_size < SPC_CORE_MIN_BYTES)
         return SPC_CATALOG_INVALID;
-    if (catalog->track_count >= SPC_TRACK_CAPACITY) {
+    if (catalog->track_count >= catalog->track_capacity) {
         catalog->track_overflow = true;
         return SPC_CATALOG_FULL;
     }
@@ -85,34 +95,44 @@ spc_catalog_result_t spc_library_add_track(spc_library_catalog_t *catalog, const
     return SPC_CATALOG_ACCEPTED;
 }
 
+static int compare_folders(const void *a, const void *b) {
+    const char *left = ((const spc_folder_entry_t *)a)->name;
+    const char *right = ((const spc_folder_entry_t *)b)->name;
+    const int order = (int)folder_initial(left) - (int)folder_initial(right);
+    return order != 0 ? order : ascii_case_compare(left, right);
+}
+
+static int compare_tracks(const void *a, const void *b) {
+    return ascii_case_compare(((const spc_track_entry_t *)a)->filename,
+                              ((const spc_track_entry_t *)b)->filename);
+}
+
 void spc_library_sort_folders(spc_library_catalog_t *catalog) {
-    if (catalog == NULL)
-        return;
-    for (uint16_t i = 1u; i < catalog->folder_count; ++i) {
-        const spc_folder_entry_t value = catalog->folders[i];
-        uint16_t position = i;
-        while (position != 0u &&
-               ascii_case_compare(catalog->folders[position - 1u].name, value.name) > 0) {
-            catalog->folders[position] = catalog->folders[position - 1u];
-            --position;
-        }
-        catalog->folders[position] = value;
-    }
+    if (catalog != NULL && catalog->folder_count > 1u)
+        qsort(catalog->folders, catalog->folder_count, sizeof(catalog->folders[0]), compare_folders);
 }
 
 void spc_library_sort_tracks(spc_library_catalog_t *catalog) {
+    if (catalog != NULL && catalog->track_count > 1u)
+        qsort(catalog->tracks, catalog->track_count, sizeof(catalog->tracks[0]), compare_tracks);
+}
+
+uint16_t spc_library_find_initial(const spc_library_catalog_t *catalog, char initial) {
     if (catalog == NULL)
-        return;
-    for (uint16_t i = 1u; i < catalog->track_count; ++i) {
-        const spc_track_entry_t value = catalog->tracks[i];
-        uint16_t position = i;
-        while (position != 0u &&
-               ascii_case_compare(catalog->tracks[position - 1u].filename, value.filename) > 0) {
-            catalog->tracks[position] = catalog->tracks[position - 1u];
-            --position;
-        }
-        catalog->tracks[position] = value;
+        return 0u;
+    const unsigned first = initial == '#' ? 0u : (unsigned char)ascii_lower(initial);
+    uint16_t lo = 0u, hi = catalog->folder_count;
+    while (lo < hi) {
+        const uint16_t mid = (uint16_t)(lo + (hi - lo) / 2u);
+        const unsigned key = folder_initial(catalog->folders[mid].name);
+        if (key < first)
+            lo = (uint16_t)(mid + 1u);
+        else
+            hi = mid;
     }
+    if (lo == catalog->folder_count)
+        return lo;
+    return folder_initial(catalog->folders[lo].name) == first ? lo : catalog->folder_count;
 }
 
 bool spc_library_track_ref_valid(const spc_library_catalog_t *catalog, spc_track_ref_t track) {

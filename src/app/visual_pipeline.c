@@ -1,4 +1,5 @@
 #include "app/visual_pipeline.h"
+#include "visualizer/visual_request.h"
 
 #include <limits.h>
 #include <stddef.h>
@@ -25,14 +26,15 @@ void visual_pipeline_init(visual_pipeline_t *pipeline, uint8_t initial_hz) {
     pipeline->published_map_request = 0u;
     pipeline->published_map_generation = UINT32_MAX;
     pipeline->processed_aram_request = 0u;
-    pipeline->activity_recording = true;
+    pipeline->waterfall_interval = 0u;
 }
 
 void visual_pipeline_bind_backend(visual_pipeline_t *pipeline, software_spc_backend_t *backend) {
     if (pipeline == NULL || backend == NULL) {
         return;
     }
-    if (!pipeline->activity_recording) {
+    const uint32_t request = pipeline->processed_aram_request;
+    if ((request & 1u) != 0u || visual_mode(request) == VISUAL_SPECTRUM) {
         software_spc_set_aram_visualizer(backend, NULL, NULL, NULL);
         return;
     }
@@ -40,7 +42,10 @@ void visual_pipeline_bind_backend(visual_pipeline_t *pipeline, software_spc_back
     uint8_t *write;
     uint8_t *execute;
     aram_activity_producer_maps(&pipeline->activity, &read, &write, &execute);
-    software_spc_set_aram_visualizer(backend, read, write, execute);
+    if (visual_mode(request) == VISUAL_VOICES)
+        software_spc_set_voice_trace(backend, read, visual_voice_filter(request));
+    else
+        software_spc_set_aram_visualizer(backend, read, write, execute);
 }
 
 uint8_t visual_pipeline_requested_hz(const visual_pipeline_t *pipeline) {
@@ -76,24 +81,24 @@ void visual_pipeline_service(visual_pipeline_t *pipeline, player_t *player,
     const uint32_t request =
         atomic_load_explicit(&pipeline->requested_aram_map, memory_order_acquire);
     const bool data_mode = (request & 1u) != 0u;
-    const bool recording_changed = pipeline->activity_recording != !data_mode;
-    /* Requests are latest-value tokens: Data and then Activity can arrive
-     * between service calls without Core 0 ever observing the Data token. */
-    const bool restart_activity = recording_changed ||
-        (!data_mode && request != pipeline->processed_aram_request);
+    const visual_mode_t mode = visual_mode(request);
+    const bool waterfall = mode == VISUAL_WATERFALL;
+    const bool request_changed = request != pipeline->processed_aram_request;
     const bool generation_changed = player->generation != pipeline->snapshot_generation;
-    if (generation_changed || restart_activity) {
+    if (generation_changed || request_changed) {
+        /* The same read bank holds different representations across requests.
+         * Invalidate unread output without touching any consumer-held bank. */
         pipeline->snapshot_generation = player->generation;
-        if (generation_changed)
+        if (generation_changed || waterfall)
             pipeline->rate.phase = 0u;
-        if (restart_activity)
-            aram_activity_restart(&pipeline->activity, player->generation);
-        else
-            aram_activity_reset_generation(&pipeline->activity, player->generation);
-        pipeline->activity_recording = !data_mode;
+        pipeline->waterfall_interval = 0u;
+        pipeline->processed_aram_request = request;
+        aram_activity_restart(&pipeline->activity, player->generation);
         visual_pipeline_bind_backend(pipeline, player->backend);
     }
-    pipeline->processed_aram_request = request;
+    /* Spectrum consumes a separate PCM tap. No ARAM or register copies. */
+    if (mode == VISUAL_SPECTRUM)
+        return;
 
     const bool forced = request != pipeline->published_map_request ||
                         player->generation != pipeline->published_map_generation;
@@ -101,11 +106,17 @@ void visual_pipeline_service(visual_pipeline_t *pipeline, player_t *player,
     if (paused) {
         pipeline->rate.phase = 0u;
     }
-    visual_rate_set(&pipeline->rate, visual_pipeline_requested_hz(pipeline));
+    visual_rate_set(&pipeline->rate, waterfall ? 20u : visual_pipeline_requested_hz(pipeline));
     const bool scheduled =
         allow_scheduled && !paused && visual_rate_advance(&pipeline->rate, PCM_BLOCK_FRAMES);
-    if (!forced && !scheduled) {
+    if ((!forced || waterfall) && !scheduled) {
         return;
+    }
+    if (waterfall) {
+        /* When the other bank is busy, keep accumulating. The consumer
+         * inserts gaps before the merged row to preserve the time axis. */
+        pipeline->activity.banks[pipeline->activity.producer_bank].interval =
+            ++pipeline->waterfall_interval;
     }
     if (scheduled)
         atomic_fetch_add_explicit(&pipeline->maps_scheduled, 1u, memory_order_relaxed);
@@ -142,7 +153,7 @@ void visual_pipeline_service(visual_pipeline_t *pipeline, player_t *player,
         pipeline->published_map_request = request;
         pipeline->published_map_generation = player->generation;
     }
-    if (data_mode && !scheduled && !map_published) {
+    if (mode != VISUAL_MAP || (data_mode && !scheduled && !map_published)) {
         return;
     }
 

@@ -1,9 +1,11 @@
 #include "ui_library.h"
 
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "ui_marquee.h"
+#include "ui_font.h"
 
 #define LIBRARY_ROWS 3u
 
@@ -123,10 +125,9 @@ bool ui_library_update_offsets(ui_library_t *library, const ui_library_model_t *
 
 static void draw_folder_row(ui_canvas_t *canvas, uint8_t row, const char *label, bool pressed) {
     char shown[23];
-    size_t length = strlen(label);
-    if (length >= sizeof(shown))
-        length = sizeof(shown) - 1u;
-    memcpy(shown, label, length);
+    size_t length = 0u;
+    while (length + 1u < sizeof(shown) && *label != '\0')
+        shown[length++] = ui_font_next(&label);
     shown[length] = '\0';
     ui_draw_button(canvas,
                    ui_target_rect(UI_SCREEN_LIBRARY, (ui_target_t)(UI_TARGET_LIBRARY_ROW_1 + row)),
@@ -169,12 +170,18 @@ void ui_library_draw(ui_canvas_t *canvas, const ui_library_model_t *model,
         ui_draw_button(canvas, ui_target_rect(UI_SCREEN_LIBRARY, UI_TARGET_LIBRARY_ROW_1),
                        "EMBEDDED SPC", model->has_current_track,
                        pressed_target == UI_TARGET_LIBRARY_ROW_1);
-        ui_draw_text(canvas, 12, 252, "INSERT A FAT32 CARD", 2u, UI_COLOR_SECONDARY);
+        ui_draw_text(canvas, 12, 252, "INSERT FAT32 OR EXFAT CARD", 2u, UI_COLOR_SECONDARY);
         ui_draw_text(canvas, 12, 280, "WITH /GAME/TRACK.SPC", 2u, UI_COLOR_SECONDARY);
         return;
     }
 
     const uint16_t count = visible_count(model, library);
+    if (count != 0u && model->state != UI_LIBRARY_LOADING && model->error == NULL) {
+        char pages[25];
+        snprintf(pages, sizeof(pages), "PAGE %u/%u", (unsigned)library->page + 1u,
+                 (unsigned)(count + LIBRARY_ROWS - 1u) / LIBRARY_ROWS);
+        ui_draw_text(canvas, 168, 118, pages, 1u, UI_COLOR_SECONDARY);
+    }
     if (count == 0u) {
         const char *message = model->state == UI_LIBRARY_LOADING ? "SCANNING..."
                               : model->error == NULL
@@ -199,6 +206,9 @@ void ui_library_draw(ui_canvas_t *canvas, const ui_library_model_t *model,
     if (library->tracks_visible) {
         ui_draw_button(canvas, ui_target_rect(UI_SCREEN_LIBRARY, UI_TARGET_LIBRARY_BACK), "BACK",
                        false, pressed_target == UI_TARGET_LIBRARY_BACK);
+    } else if (count != 0u && model->state != UI_LIBRARY_LOADING) {
+        ui_draw_button(canvas, ui_target_rect(UI_SCREEN_LIBRARY, UI_TARGET_LIBRARY_BACK),
+                       "A-Z", false, pressed_target == UI_TARGET_LIBRARY_BACK);
     }
     if (library->page != 0u) {
         ui_draw_button(canvas, ui_target_rect(UI_SCREEN_LIBRARY, UI_TARGET_LIBRARY_PREV), "PREV",
@@ -216,18 +226,52 @@ void ui_library_draw(ui_canvas_t *canvas, const ui_library_model_t *model,
     }
 }
 
+static char jump_initial(ui_target_t target) {
+    const unsigned index = (unsigned)target - UI_TARGET_LIBRARY_JUMP_FIRST;
+    return index == 26u ? '#' : (char)('A' + index);
+}
+
+void ui_library_draw_jump(ui_canvas_t *canvas, const ui_library_model_t *model,
+                          ui_target_t pressed_target) {
+    ui_draw_text(canvas, 12, 108, "JUMP TO GAME", 3u, UI_COLOR_TEXT);
+    for (unsigned i = 0u; i <= 26u; ++i) {
+        const ui_target_t target = (ui_target_t)(UI_TARGET_LIBRARY_JUMP_FIRST + i);
+        const char label[] = {jump_initial(target), '\0'};
+        const ui_rect_t rect = ui_target_rect(UI_SCREEN_LIBRARY_JUMP, target);
+        if (model->catalog != NULL &&
+            spc_library_find_initial(model->catalog, label[0]) < model->catalog->folder_count) {
+            ui_draw_button(canvas, rect, label, false, pressed_target == target);
+        } else {
+            ui_draw_text(canvas, (int16_t)(rect.x + 25), (int16_t)(rect.y + 19), label, 3u,
+                         UI_COLOR_INACTIVE);
+        }
+    }
+}
+
+bool ui_library_jump(ui_library_t *library, const ui_library_model_t *model, ui_target_t target) {
+    if (model->catalog == NULL)
+        return false;
+    const uint16_t index = spc_library_find_initial(model->catalog, jump_initial(target));
+    if (index >= model->catalog->folder_count)
+        return false;
+    library->page = (uint16_t)(index / LIBRARY_ROWS);
+    return true;
+}
+
 ui_library_action_t ui_library_activate(ui_library_t *library, const ui_library_model_t *model,
                                         ui_target_t target) {
     ui_library_action_t action = {0};
-    if (library == NULL || model == NULL || model->catalog == NULL)
+    if (library == NULL || model == NULL)
         return action;
     if (model->show_embedded && target == UI_TARGET_LIBRARY_ROW_1) {
         action.embedded_selected = true;
         return action;
     }
+    if (model->catalog == NULL)
+        return action;
     if (target == UI_TARGET_LIBRARY_BACK && library->tracks_visible) {
         library->tracks_visible = false;
-        library->page = 0u;
+        library->page = library->folder_page;
         invalidate_prepared_page(library);
         action.changed = true;
         return action;
@@ -261,6 +305,7 @@ ui_library_action_t ui_library_activate(ui_library_t *library, const ui_library_
     } else {
         library->selected_folder = (uint16_t)index;
         library->tracks_visible = true;
+        library->folder_page = library->page;
         library->page = 0u;
         invalidate_prepared_page(library);
         action.changed = true;

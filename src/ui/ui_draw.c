@@ -117,14 +117,15 @@ void ui_draw_text(ui_canvas_t *canvas, int16_t x, int16_t y, const char *text, u
         (int32_t)y + 7 * scale <= visible.y)
         return;
     int32_t pen_x = x;
-    for (; *text != '\0'; ++text) {
+    while (*text != '\0') {
+        const char character = ui_font_next(&text);
         if (pen_x >= (int32_t)visible.x + visible.width)
             break;
         if (pen_x + 5 * scale <= visible.x) {
             pen_x += 6 * scale;
             continue;
         }
-        const uint8_t *glyph = ui_font_glyph(*text);
+        const uint8_t *glyph = ui_font_glyph(character);
         for (uint8_t row = 0; row < 7u; ++row) {
             for (uint8_t col = 0; col < 5u; ++col) {
                 if ((glyph[row] & (1u << (4u - col))) != 0u) {
@@ -143,17 +144,16 @@ void ui_draw_text_clipped(ui_canvas_t *canvas, ui_rect_t bounds, const char *tex
                           uint8_t color) {
     if (canvas == NULL || text == NULL || scale == 0u || bounds.width <= 0 || bounds.height <= 0)
         return;
-    const size_t length = strlen(text);
     const size_t cell_width = 6u * scale;
-    size_t count = (size_t)bounds.width / cell_width;
-    if (count > length)
-        count = length;
+    size_t limit = (size_t)bounds.width / cell_width;
     char clipped[48];
-    if (count >= sizeof(clipped))
-        count = sizeof(clipped) - 1u;
-    memcpy(clipped, text, count);
+    if (limit >= sizeof(clipped))
+        limit = sizeof(clipped) - 1u;
+    size_t count = 0u;
+    while (count < limit && *text != '\0')
+        clipped[count++] = ui_font_next(&text);
     clipped[count] = '\0';
-    if (count < length && count >= 3u) {
+    if (*text != '\0' && count >= 3u) {
         clipped[count - 3u] = '.';
         clipped[count - 2u] = '.';
         clipped[count - 1u] = '.';
@@ -166,13 +166,18 @@ void ui_draw_text_clipped(ui_canvas_t *canvas, ui_rect_t bounds, const char *tex
 
 void ui_draw_button(ui_canvas_t *canvas, ui_rect_t rect, const char *label, bool selected,
                     bool pressed) {
+    ui_draw_button_scaled(canvas, rect, label, selected, pressed, 3u);
+}
+
+void ui_draw_button_scaled(ui_canvas_t *canvas, ui_rect_t rect, const char *label, bool selected,
+                           bool pressed, uint8_t scale) {
     const uint8_t fill = pressed ? UI_COLOR_ACCENT : UI_COLOR_PANEL;
     const uint8_t border = selected ? UI_COLOR_ACCENT : UI_COLOR_BORDER;
     const uint8_t text = pressed ? UI_COLOR_BACKGROUND : UI_COLOR_TEXT;
     ui_draw_fill(canvas, rect, fill);
     ui_draw_outline(canvas, rect, border, 3u);
-    const int32_t text_width = (int32_t)strlen(label) * 18 - 3;
+    const int32_t text_width = ((int32_t)strlen(label) * 6 - 1) * scale;
     const int16_t x = (int16_t)(rect.x + (rect.width - text_width) / 2);
-    const int16_t y = (int16_t)(rect.y + (rect.height - 21) / 2);
-    ui_draw_text(canvas, x, y, label, 3u, text);
+    const int16_t y = (int16_t)(rect.y + (rect.height - 7 * scale) / 2);
+    ui_draw_text(canvas, x, y, label, scale, text);
 }

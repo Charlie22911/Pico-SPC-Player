@@ -6,8 +6,10 @@
 
 #define SPC_FOLDER_CAPACITY 96u
 #define SPC_TRACK_CAPACITY 192u
+#define SPC_PSRAM_FOLDER_CAPACITY 4096u
+#define SPC_PSRAM_TRACK_CAPACITY 2048u
 #define SPC_LFN_CAPACITY 128u
-#define SPC_PATH_CAPACITY (SPC_LFN_CAPACITY * 2u + 2u)
+#define SPC_PATH_CAPACITY (SPC_LFN_CAPACITY * 2u + sizeof("/Soundtracks"))
 #define SPC_CORE_MIN_BYTES 0x10180u
 #define SPC_CORE_LOAD_BYTES 0x10200u
 
@@ -41,8 +43,10 @@ typedef struct {
 } visible_title_t;
 
 typedef struct {
-    spc_folder_entry_t folders[SPC_FOLDER_CAPACITY];
-    spc_track_entry_t tracks[SPC_TRACK_CAPACITY];
+    spc_folder_entry_t *folders;
+    spc_track_entry_t *tracks;
+    uint16_t folder_capacity;
+    uint16_t track_capacity;
     uint16_t folder_count;
     uint16_t track_count;
     uint16_t open_folder;
@@ -58,7 +62,9 @@ typedef enum {
     SPC_CATALOG_FULL,
 } spc_catalog_result_t;
 
-void spc_library_init(spc_library_catalog_t *catalog);
+void spc_library_init(spc_library_catalog_t *catalog, spc_folder_entry_t *folders,
+                      uint16_t folder_capacity, spc_track_entry_t *tracks,
+                      uint16_t track_capacity);
 spc_catalog_result_t spc_library_add_folder(spc_library_catalog_t *catalog, const char *name,
                                             bool hidden_or_system);
 void spc_library_begin_folder(spc_library_catalog_t *catalog, uint16_t folder_index);
@@ -67,6 +73,8 @@ spc_catalog_result_t spc_library_add_track(spc_library_catalog_t *catalog, const
                                            bool is_directory);
 void spc_library_sort_folders(spc_library_catalog_t *catalog);
 void spc_library_sort_tracks(spc_library_catalog_t *catalog);
+/* The sorted catalog returns its folder count when the initial is absent. */
+uint16_t spc_library_find_initial(const spc_library_catalog_t *catalog, char initial);
 bool spc_library_track_ref_valid(const spc_library_catalog_t *catalog, spc_track_ref_t track);
 bool visible_title_matches(const visible_title_t *title, uint32_t page_revision,
                            spc_track_ref_t track, uint8_t row);

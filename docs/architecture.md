@@ -11,7 +11,7 @@
 | `src/diagnostics/` | Nonblocking UART performance reports |
 | `src/player/` | Playback state, fades, and commands |
 | `src/spc/` | SPC parsing, metadata, emulator backend, and snapshots |
-| `src/storage/` | FAT mounting, catalog scanning, and track staging |
+| `src/storage/` | FAT/exFAT mounting, catalog scanning, playlist persistence, and track staging |
 | `src/ui/` | Touch state, layout, pages, drawing, and diagnostics |
 | `src/visualizer/` | ARAM activity/data models and publication timing |
 | `third_party/` | Vendored sources with their original formatting and licenses |
@@ -41,10 +41,24 @@ transfers. It reads an SPC into a fixed mailbox while the current song continues
 ready mailbox between audio blocks, validates and loads the image, and returns an accepted
 generation. Core 1 changes the visible metadata only after audio reports that generation.
 
+Validated PSRAM holds the filesystem workspace, game catalog, open game's track catalog, and open
+playlist. Game folders are scanned at startup. Tracks are indexed when a game opens, and ID666
+labels are fetched for visible rows. The SRAM fallback uses smaller catalogs. The cross-core
+SPC mailbox and audio buffers reside in internal SRAM.
+
+Playlist entries store UTF-8 paths from the card root. Each playlist has two versioned files
+under `/Playlists`. A save streams the new copy to the alternate slot and syncs it. Opening the
+playlist checks the entry count and CRC and can recover the previous copy. Playlist commands
+run on the same core as the filesystem. The existing mailbox handles playlist playback.
+
 Visualization is opportunistic. Core 0 publishes copied DSP snapshots and swaps caller-owned ARAM
 activity banks without waiting. Core 1 may miss an update when busy. A Data heatmap copies 32 KiB
 only when at least two audio blocks are queued. Request and playback-generation tags prevent a
 late Activity/Data result or a previous track's result from being displayed.
+
+Voice Map reuses the activity banks to record BRR fetches. Waterfall reduces activity to one row
+per interval. Spectrum uses a bounded stereo PCM tap and analyzes it on Core 1. Both scrolling
+views retain packed rows and transfer only the plot area on routine updates.
 
 The UI framebuffer stores two 4-bit palette indexes per byte, requiring 135 KiB for 450x600
 pixels. The display module expands indexed pairs through 256-entry RGB565 lookup tables into two

@@ -11,18 +11,30 @@
 
 ## Card or library is unavailable
 
-- **Insert a FAT32 card**: no card responded during startup.
-- **Card mount failed**: a card responded but FatFs could not mount it. Reformat as FAT32 with
-  512-byte sectors and check the SPI wiring.
-- **No game folders**: create at least one visible root folder.
+- **Insert FAT32 or exFAT card** means no card responded during startup.
+- **Card mount failed** means a card responded but FatFs could not mount it. Check the SPI
+  wiring and confirm the card uses a supported format with 512-byte sectors.
+- **No game folders** means the library root has no visible game folders. Check
+  `/Soundtracks` first if it exists.
 - **No SPC files**: place `.spc` files directly inside the selected root folder.
-- **Folder/track limit reached**: reduce the number of entries. Current limits are defined in
-  `src/storage/spc_catalog.h`.
+- **Folder/track limit reached** means the catalog reached its capacity. Check the UART
+  `STORAGE workspace` message. Validated PSRAM raises the limits to 4,096 folders and 2,048
+  tracks in the open game.
 - **Card unavailable/read/open/close error**: reseat the card and check GP18, GP19, GP20, GP23,
   power, and ground.
 
-Nested folders, root-level SPC files, hidden/system entries, exFAT volumes, and overlong paths are
-not supported.
+Place tracks directly in a game folder under the card root or `/Soundtracks`. Hidden and system
+entries and paths beyond the configured filename limits are skipped.
+
+## Playlist save or playback fails
+
+- **Save failed** means the write did not complete. Leave the card inserted, check its free
+  space, and retry. Pending selections remain available.
+- **Previous save restored** means the latest copy was incomplete or failed validation.
+- **Missing track** means the saved path could not be opened. Restore the original path or
+  remove the entry and add the song from its new location.
+- **Playlist needs PSRAM** means the list exceeds the 24-song SRAM fallback. Check the PSRAM
+  startup result over UART.
 
 ## A track will not load
 

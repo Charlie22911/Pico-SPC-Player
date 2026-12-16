@@ -56,7 +56,9 @@ for the rendering, scheduling, display palette, and SRAM placement changes and r
 The release configures both system and peripheral clocks to 250 MHz. Flash uses divider 2
 for 125 MHz; PSRAM uses divider 3 for approximately 83.33 MHz in linear mode. The display's
 PIO clock divider is 1, with two instruction cycles per serial clock, giving 125 MHz.
-PSRAM is checked at startup but is not used for runtime audio or ARAM-map storage.
+The firmware uses validated PSRAM for the SD volume cache, filename workspace, library
+catalog, and open playlist. It allocates a reduced workspace in SRAM if PSRAM is unavailable. Audio, the SPC
+load buffer shared with the audio core, and the ARAM visualizers use internal SRAM.
 
 Startup diagnostics report the requested clocks, SDK values, measurements against the
 12 MHz reference clock, and QMI timing registers. Playback starts only after the system,

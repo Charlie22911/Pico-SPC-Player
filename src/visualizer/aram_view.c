@@ -1,4 +1,5 @@
 #include "aram_view.h"
+#include "visual_request.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -48,7 +49,8 @@ void aram_view_init(aram_view_t *view) {
 void aram_view_apply(aram_view_t *view, const aram_activity_snapshot_t *snapshot) {
     if (view == NULL || snapshot == NULL || !snapshot->held)
         return;
-    if (!view->valid || view->generation != snapshot->generation) {
+    if (!view->valid || view->kind != ARAM_VIEW_ACTIVITY ||
+        view->generation != snapshot->generation) {
         memset(view->pixels, 0xaa, sizeof(view->pixels));
     }
     prepare_activity_tables();
@@ -78,6 +80,106 @@ void aram_view_apply(aram_view_t *view, const aram_activity_snapshot_t *snapshot
     view->valid = true;
 }
 
+uint8_t aram_voice_color(uint8_t mask) {
+    static const uint8_t colors[8] = {6u, 7u, 8u, 9u, 12u, 11u, 13u, 4u};
+    if (mask == 0u)
+        return UI_COLOR_BACKGROUND;
+    if ((mask & (mask - 1u)) != 0u)
+        return 14u; /* White indicates multiple voices in the same group. */
+    unsigned index = 0u;
+    while ((mask >>= 1u) != 0u)
+        ++index;
+    return colors[index];
+}
+
+void aram_view_apply_voices(aram_view_t *view, const aram_activity_snapshot_t *snapshot) {
+    const uint8_t filter = visual_voice_filter(snapshot->request);
+    if (filter == 0u) {
+        for (unsigned group = 0u; group < ARAM_ACTIVITY_ADDRESS_COUNT / 16u; ++group) {
+            const uint8_t color = aram_voice_color(snapshot->read[group]);
+            memset(view->pixels + group * 8u, color * 17, 8u);
+        }
+    } else {
+        const uint8_t color = aram_voice_color(filter);
+        const uint8_t pairs[4] = {0u, (uint8_t)(color << 4u), color, (uint8_t)(color * 17u)};
+        for (unsigned i = 0u; i < ARAM_ACTIVITY_BITMAP_BYTES; ++i) {
+            const unsigned bits = snapshot->read[i];
+            uint8_t *out = view->pixels + 4u * i;
+            out[0] = pairs[bits & 3u];
+            out[1] = pairs[(bits >> 2u) & 3u];
+            out[2] = pairs[(bits >> 4u) & 3u];
+            out[3] = pairs[bits >> 6u];
+        }
+    }
+    view->generation = snapshot->generation;
+    view->request = snapshot->request;
+    view->kind = ARAM_VIEW_VOICES;
+    view->valid = true;
+}
+
+/* History and the 256x256 map are mutually exclusive. Keep the circular
+ * history here so DMA can finish reading the previous canvas undisturbed. */
+_Static_assert(HISTORY_STRIDE * HISTORY_HEIGHT <= ARAM_VIEW_STRIDE * ARAM_VIEW_HEIGHT,
+               "History must fit the existing ARAM image");
+
+uint8_t *aram_history_push(aram_view_t *view, aram_view_kind_t kind, uint32_t request,
+                           uint32_t generation, uint32_t interval) {
+    uint32_t advance = interval - view->interval;
+    if (!view->valid || view->kind != kind || view->generation != generation ||
+        view->request != request || advance >= HISTORY_HEIGHT) {
+        memset(view->pixels, 0, HISTORY_STRIDE * HISTORY_HEIGHT);
+        view->newest_row = 0u;
+    } else {
+        while (advance != 0u) {
+            view->newest_row = (uint16_t)(view->newest_row == 0u ? HISTORY_HEIGHT - 1u
+                                                                  : view->newest_row - 1u);
+            if (--advance != 0u)
+                memset(view->pixels + view->newest_row * HISTORY_STRIDE, 0, HISTORY_STRIDE);
+        }
+    }
+    view->interval = interval;
+    view->generation = generation;
+    view->request = request;
+    view->kind = kind;
+    view->valid = true;
+    return view->pixels + view->newest_row * HISTORY_STRIDE;
+}
+
+static bool page_touched(const uint8_t *map, unsigned page) {
+    /* Each 256-byte ARAM page occupies 32 bytes of the access bitmap. */
+    for (unsigned i = 0u; i < 32u; i += 4u) {
+        uint32_t word;
+        memcpy(&word, map + page * 32u + i, sizeof(word));
+        if (word != 0u)
+            return true;
+    }
+    return false;
+}
+
+void aram_view_apply_waterfall(aram_view_t *view, const aram_activity_snapshot_t *snapshot) {
+    static const uint8_t colors[8] = {
+        UI_COLOR_BACKGROUND, UI_COLOR_READ, UI_COLOR_WRITE, 14u,
+        UI_COLOR_EXECUTE, 14u, 14u, 14u,
+    };
+    uint8_t *row = aram_history_push(view, ARAM_VIEW_WATERFALL, snapshot->request,
+                                     snapshot->generation, snapshot->interval);
+    for (unsigned page = 0u; page < 256u; ++page) {
+        const uint8_t flags = (uint8_t)((page_touched(snapshot->read, page) ? 1u : 0u) |
+                                        (page_touched(snapshot->write, page) ? 2u : 0u) |
+                                        (page_touched(snapshot->execute, page) ? 4u : 0u));
+        /* Expand 256 pages to 384 pixels, preserving both outer pages. */
+        const uint8_t color = colors[flags];
+        const unsigned first = (page * 3u + 1u) / 2u;
+        const unsigned end = ((page + 1u) * 3u + 1u) / 2u;
+        for (unsigned x = first; x < end; ++x) {
+            if ((x & 1u) == 0u)
+                row[x / 2u] = (uint8_t)(color << 4u);
+            else
+                row[x / 2u] |= color;
+        }
+    }
+}
+
 void aram_view_apply_data(aram_view_t *view, const aram_data_snapshot_t *snapshot) {
     if (view == NULL || snapshot == NULL || !snapshot->held || snapshot->pixels == NULL)
         return;
@@ -101,15 +203,16 @@ uint8_t aram_view_pixel(const aram_view_t *view, uint16_t address) {
     return (address & 1u) == 0u ? (uint8_t)(packed >> 4u) : (uint8_t)(packed & 0x0fu);
 }
 
-void aram_view_blit(const aram_view_t *view, ui_canvas_t *canvas, int16_t x, int16_t y) {
+static void blit_packed(const aram_view_t *view, ui_canvas_t *canvas, int16_t x, int16_t y,
+                        int32_t width, int32_t height, uint16_t first_row) {
     if (view == NULL || canvas == NULL || canvas->pixels == NULL || !view->valid ||
         canvas->clip.width < 0 || canvas->clip.height < 0 || x < 0 || y < 0 || (x & 1) != 0) {
         return;
     }
     int32_t x0 = x;
     int32_t y0 = y;
-    int32_t x1 = x + (int32_t)ARAM_VIEW_WIDTH;
-    int32_t y1 = y + (int32_t)ARAM_VIEW_HEIGHT;
+    int32_t x1 = x + width;
+    int32_t y1 = y + height;
     if (canvas->clip.width > 0 && canvas->clip.height > 0) {
         if (x0 < canvas->clip.x)
             x0 = canvas->clip.x;
@@ -137,10 +240,22 @@ void aram_view_blit(const aram_view_t *view, ui_canvas_t *canvas, int16_t x, int
 
     const size_t bytes = (size_t)(x1 - x0) / 2u;
     const size_t source_x = (size_t)(x0 - x) / 2u;
-    for (int32_t row = y0; row < y1; ++row) {
+    int32_t source_row = first_row + y0 - y;
+    for (int32_t row = y0; row < y1; ++row, ++source_row) {
+        if (source_row >= height)
+            source_row -= height;
         memcpy(canvas->pixels + (size_t)row * canvas->stride_bytes + (size_t)x0 / 2u,
-               view->pixels + (size_t)(row - y) * ARAM_VIEW_STRIDE + source_x, bytes);
+               view->pixels + (size_t)source_row * (size_t)width / 2u + source_x, bytes);
     }
+}
+
+void aram_view_blit(const aram_view_t *view, ui_canvas_t *canvas, int16_t x, int16_t y) {
+    blit_packed(view, canvas, x, y, ARAM_VIEW_WIDTH, ARAM_VIEW_HEIGHT, 0u);
+}
+
+void aram_history_blit(const aram_view_t *view, ui_canvas_t *canvas, int16_t x, int16_t y) {
+    if (view != NULL)
+        blit_packed(view, canvas, x, y, HISTORY_WIDTH, HISTORY_HEIGHT, view->newest_row);
 }
 
 void aram_view_blit_scaled(const aram_view_t *view, ui_canvas_t *canvas, ui_rect_t destination) {

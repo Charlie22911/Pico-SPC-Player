@@ -116,7 +116,7 @@ static void test_screen_routing_and_visual_rate(void) {
     assert(ui.screen == UI_SCREEN_PLAYER);
 
     tap(&ui, &commands, 380u, 50u);
-    tap(&ui, &commands, 300u, 390u);
+    tap(&ui, &commands, 227u, 420u);
     assert(ui.screen == UI_SCREEN_SETTINGS);
     tap(&ui, &commands, 100u, 216u);
     uint8_t requested_hz = 0u;
@@ -125,6 +125,46 @@ static void test_screen_routing_and_visual_rate(void) {
     tap(&ui, &commands, 100u, 216u);
     assert(ui_take_visual_rate_request(&ui, &requested_hz));
     assert(requested_hz == 30u);
+
+    spc_folder_entry_t folders[4];
+    spc_track_entry_t tracks[1];
+    spc_library_catalog_t catalog;
+    spc_library_init(&catalog, folders, 4u, tracks, 1u);
+    assert(spc_library_add_folder(&catalog, "Z Game", false) == SPC_CATALOG_ACCEPTED);
+    assert(spc_library_add_folder(&catalog, "B Game", false) == SPC_CATALOG_ACCEPTED);
+    assert(spc_library_add_folder(&catalog, "3 Game", false) == SPC_CATALOG_ACCEPTED);
+    assert(spc_library_add_folder(&catalog, "A Game", false) == SPC_CATALOG_ACCEPTED);
+    spc_library_sort_folders(&catalog);
+    const ui_model_t library_model = {.library = {.catalog = &catalog, .state = UI_LIBRARY_READY}};
+    ui_init(&ui, &library_model);
+    ui.screen = UI_SCREEN_LIBRARY;
+    tap(&ui, &commands, 45u, 436u);
+    assert(ui.screen == UI_SCREEN_LIBRARY_JUMP);
+    const ui_rect_t z_key =
+        ui_target_rect(UI_SCREEN_LIBRARY_JUMP, (ui_target_t)(UI_TARGET_LIBRARY_JUMP_FIRST + 25));
+    tap(&ui, &commands, (uint16_t)(z_key.x + 20), (uint16_t)(z_key.y + 20));
+    assert(ui.screen == UI_SCREEN_LIBRARY && ui.library.page == 1u);
+    tap(&ui, &commands, 100u, 170u);
+    uint16_t folder = 0u;
+    assert(ui_take_folder_request(&ui, &folder) && folder == 3u);
+    assert(ui.library.tracks_visible && ui.library.page == 0u);
+    tap(&ui, &commands, 45u, 436u);
+    assert(!ui.library.tracks_visible && ui.library.page == 1u);
+
+    const playlist_view_t list = {.indexed = true};
+    const ui_model_t playlist_model = {.playlist = &list, .playlists_available = true};
+    ui_init(&ui, &playlist_model);
+    ui.screen = UI_SCREEN_LIBRARY;
+    tap(&ui, &commands, 355u, 117u);
+    assert(ui.screen == UI_SCREEN_PLAYLISTS && ui.playlists.request.command == UI_PLAYLIST_INDEX);
+    ui.playlists.request.command = UI_PLAYLIST_NONE;
+    tap(&ui, &commands, 220u, 445u);
+    assert(ui.screen == UI_SCREEN_PLAYLIST_NAME);
+    tap(&ui, &commands, 220u, 445u);
+    tap(&ui, &commands, 35u, 200u);
+    tap(&ui, &commands, 370u, 445u);
+    assert(ui.playlists.request.command == UI_PLAYLIST_CREATE);
+    assert(strcmp(ui.playlists.request.name, "A") == 0);
 }
 
 static void test_command_queue_preserves_order_and_reports_full(void) {

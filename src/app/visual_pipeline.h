@@ -33,13 +33,13 @@ typedef struct {
     uint32_t published_map_request;
     uint32_t published_map_generation;
     uint32_t processed_aram_request;
-    bool activity_recording;
+    uint32_t waterfall_interval;
 } visual_pipeline_t;
 
 /* Initializes all producer/consumer state. This function does not block. */
 void visual_pipeline_init(visual_pipeline_t *pipeline, uint8_t initial_hz);
 
-/* Binds activity maps, or disables recording in Data mode, on Core 0. */
+/* Core 0 binds the current producer bank or disables unused instrumentation. */
 void visual_pipeline_bind_backend(visual_pipeline_t *pipeline, software_spc_backend_t *backend);
 
 /* Opportunistically publishes copied visual state on Core 0. This function does not block. */
@@ -50,7 +50,7 @@ void visual_pipeline_service(visual_pipeline_t *pipeline, player_t *player,
 uint8_t visual_pipeline_requested_hz(const visual_pipeline_t *pipeline);
 void visual_pipeline_set_requested_hz(visual_pipeline_t *pipeline, uint8_t requested_hz);
 
-/* Updates the opaque ARAM mode request token without blocking. Bit zero selects Data mode. */
+/* Updates the token defined in visual_request.h without blocking. */
 void visual_pipeline_set_aram_request(visual_pipeline_t *pipeline, uint32_t request);
 /* Monotonic diagnostic totals, sampled atomically across the two cores.
  * Published includes forced mode/track refreshes; skip counters count only

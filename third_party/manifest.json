@@ -6,15 +6,15 @@
       "commit": "ec8ee2bbe30451614c1d02a83f7af1c97d497d45",
       "license": "LGPL-2.1-or-later",
       "localPath": "third_party/snes_spc",
-      "localModifications": "Copy-only DSP and voice snapshots plus compile-time optional SPC700/S-DSP ARAM activity and byte-value heatmap hooks; optional SRAM placement of the DSP loop and SPC interpreter in Pico firmware.",
+      "localModifications": "Copy-only DSP and voice snapshots, optional ARAM activity and byte-value heatmap hooks, per-voice BRR tracing, and optional SRAM placement of the DSP loop and SPC interpreter.",
       "files": {
         "SNES_SPC.cpp": "ec540ffd022100a912ff5ec4320a9a01e58fc69719d9d2359c35a6d3c2e08667",
         "SNES_SPC_misc.cpp": "797e2c83386386a47907c5c8bb7db1205cdc86a7dbd9475a47450e73d41313b1",
         "SNES_SPC_state.cpp": "6af18978d82617f12b9830b87e06dd6c27f772b78de9d18a8ebbdf38d93309d2",
-        "SNES_SPC.h": "22bb36dc656a09c31bf91279dd0c56bf9ee40d94a2bc24634f09ed68259f1fff",
+        "SNES_SPC.h": "e3674d3e52d4ca0b94ae57d2cb09a5db5b1bccc187f8cafe07ef5c51128787d8",
         "SPC_CPU.h": "7808915eaefd260096ea77ffcd469a7e29a7d00e582b5763a5a9d3962dfaaeb9",
-        "SPC_DSP.cpp": "dce153ad3a6d7afa175a590c3be4ff6dddfa8ceb5a98594a73a4f5e4167eaa0d",
-        "SPC_DSP.h": "3d03bd22699bfd0703550f3bf6504424f03a31e942fc82bf624688e7e7ac0e5b",
+        "SPC_DSP.cpp": "69d57ed19d082cf6ed8c838ef09a3d824b9009a1561124f18b265f27b44423b2",
+        "SPC_DSP.h": "cb632364dd5edfb2194b0ddd54ab31a3ef6c3ac8b7fa1380c550e6642a17e62e",
         "blargg_common.h": "4bc17a19fe46de2860868d3f88c037aee718b4dedc61450a28de3d1336053dba",
         "blargg_config.h": "9320835cb758ffbfe85e8317b0e2626a99ebd19462e6d9f09a0ae6d155201536",
         "blargg_endian.h": "97062e15b46e1347a4fc2e95fd131bcb89c1b8947b28d20a27c1f342a387d637",
@@ -29,11 +29,11 @@
       "commit": "R0.15-patch1",
       "license": "FatFs permissive license",
       "localPath": "third_party/fatfs",
-      "localModifications": "Configured for one read-only FAT12/16/32 volume, 512-byte sectors, code page 437, bounded long filenames, and no exFAT.",
+      "localModifications": "Configured for one FAT12/16/32 or exFAT volume with GPT support, 512-byte sectors, bounded UTF-8 long filenames, CP437 short names, and playlist writes.",
       "files": {
         "ff.c": "277dd6cb807135e6cc3c5d16525e9881275c2754f36b40446c3941c6b1bf8675",
         "ff.h": "7bddebd3db5ced9f78d925ac9817bb4b6fc33709aa3800b408895805fffe5eee",
-        "ffconf.h": "c862d980eae60b743a067e66b106c67e19acbbffaea1883e3b0280776254e18f",
+        "ffconf.h": "08645b99cd47f69c63fcfc3725570f65b3accca725589c11ca1c94f6be05ecdd",
         "diskio.h": "901d6670aeea2c4fcc6e1c2f38866e142069627a95c9b023eb7a4bf991e47a04",
         "ffunicode.c": "6cd4dc4a664386ebd108e56d367582c35f005fc20381486366b5d77ac58119bd"
       }

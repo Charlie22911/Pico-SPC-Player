@@ -26,12 +26,13 @@ const char *ui_game_title(const ui_t *ui) {
 }
 
 void ui_view_menu_draw(const ui_t *ui, ui_canvas_t *canvas) {
-    static const char *labels[6] = {"ARAM", "VOICES", "DSP", "TRACK", "LIBRARY", "SETTINGS"};
+    static const char *labels[] = {"ARAM", "VOICES", "DSP", "TRACK", "LIBRARY", "SETTINGS",
+                                   "VOICE MAP", "WATERFALL", "SPECTRUM"};
     ui_draw_text(canvas, 12, 104, "SELECT VIEW", 2u, UI_COLOR_TEXT);
-    for (uint32_t i = 0; i < 6u; ++i) {
+    for (uint32_t i = 0; i < sizeof(labels) / sizeof(labels[0]); ++i) {
         const ui_target_t target = (ui_target_t)(UI_TARGET_ARAM + i);
-        ui_draw_button(canvas, ui_target_rect(UI_SCREEN_VIEW_MENU, target), labels[i], false,
-                       ui->pressed_target == target);
+        const ui_rect_t rect = ui_target_rect(UI_SCREEN_VIEW_MENU, target);
+        ui_draw_button_scaled(canvas, rect, labels[i], false, ui->pressed_target == target, 2u);
     }
 }
 

@@ -137,6 +137,11 @@ public:
 	};
 	void copy_visual_snapshot( visual_snapshot_t* out ) const;
 	void copy_aram_heatmap( uint8_t* packed, uint8_t const* value_lut ) const;
+	void set_voice_trace( uint8_t* trace, uint8_t filter )
+	{
+		set_aram_visualizer( 0, 0, 0 );
+		dsp.set_voice_trace( trace, filter );
+	}
 	void set_aram_visualizer( uint8_t* read_bitmap, uint8_t* write_bitmap,
 	                          uint8_t* execute_bitmap );
 	

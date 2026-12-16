@@ -1,4 +1,5 @@
 #include "app/visual_consumer.h"
+#include "visualizer/visual_request.h"
 #if PICO_SPC_UART_PERFORMANCE
 #include "pico/time.h"
 #endif
@@ -18,7 +19,17 @@ bool visual_consumer_poll(visual_consumer_t *consumer, aram_activity_t *activity
 #if PICO_SPC_UART_PERFORMANCE
             const uint32_t started_us = time_us_32();
 #endif
-            aram_view_apply(view, &snapshot);
+            switch (visual_mode(request)) {
+            case VISUAL_VOICES:
+                aram_view_apply_voices(view, &snapshot);
+                break;
+            case VISUAL_WATERFALL:
+                aram_view_apply_waterfall(view, &snapshot);
+                break;
+            default:
+                aram_view_apply(view, &snapshot);
+                break;
+            }
 #if PICO_SPC_UART_PERFORMANCE
             const uint32_t elapsed_us = time_us_32() - started_us;
             if (elapsed_us > consumer->activity_max_us) consumer->activity_max_us = elapsed_us;
