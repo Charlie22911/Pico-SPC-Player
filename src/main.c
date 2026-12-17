@@ -2,11 +2,14 @@
 #include <stdio.h>
 
 #include "pico/multicore.h"
+#include "pico/flash.h"
+#include "board/preferences.h"
 #include "pico/stdlib.h"
 #include "hardware/watchdog.h"
 
 #include "app/ui_runtime.h"
 #include "app/visual_pipeline.h"
+#include "visualizer/visual_request.h"
 #include "audio/i2s_output.h"
 #include "audio/pcm_queue.h"
 #include "board/board.h"
@@ -45,9 +48,11 @@ static void print_memory_diagnostics(void) {
     printf("MEMORY static_main_SRAM=%lu heap_region=%lu heap_unused_tail=%lu bytes "
            "(tail excludes free blocks within allocated heap)\n",
            (unsigned long)(heap_start - 0x20000000u), (unsigned long)(heap_limit - heap_start),
-           (unsigned long)(heap_break >= heap_start && heap_break <= heap_limit ? heap_limit - heap_break : 0u));
-    printf("BOOT watchdog_reboot=%u; STACK core0=%u core1=%u bytes\n",
-           watchdog_caused_reboot(), PICO_STACK_SIZE, PICO_CORE1_STACK_SIZE);
+           (unsigned long)(heap_break >= heap_start && heap_break <= heap_limit
+                               ? heap_limit - heap_break
+                               : 0u));
+    printf("BOOT watchdog_reboot=%u; STACK core0=%u core1=%u bytes\n", watchdog_caused_reboot(),
+           PICO_STACK_SIZE, PICO_CORE1_STACK_SIZE);
     printf("AUDIO sample_rate=%uHz stereo16 slots32 block=%u frames budget=%uus queue=%u frames\n",
            PCM_SAMPLE_RATE, PCM_BLOCK_FRAMES, PCM_BLOCK_FRAMES * 1000000u / PCM_SAMPLE_RATE,
            PCM_QUEUE_CAPACITY);
@@ -61,12 +66,14 @@ int main(void) {
            (unsigned long)board.sys_clock_hz, (unsigned long)board.peri_clock_hz,
            (unsigned)board.psram_capacity_bytes, board_result);
     if (!board.clock_ready) {
-        printf("Clock verification failed; playback stopped. Reset after correcting the clock configuration.\n");
+        printf("Clock verification failed; playback stopped. Reset after correcting the clock "
+               "configuration.\n");
         while (true) {
             tight_loop_contents();
         }
     }
 
+    preferences_prepare();
     atomic_init(&audio_ready, false);
     player_command_queue_init(&player_commands);
     visual_pipeline_init(&visual_pipeline, 60u);
@@ -120,16 +127,20 @@ int main(void) {
     atomic_store_explicit(&audio_ready, started, memory_order_release);
     printf("I2S %s: BCLK GP26, LRCLK GP27, DATA GP28\n", started ? "started" : "failed");
     multicore_launch_core1(core1_entry);
+    preferences_enable_writes(flash_safe_execute_core_init());
 
     while (true) {
         if (pcm_queue_space(&pcm_queue) >= PCM_BLOCK_FRAMES) {
+            const uint32_t request =
+                atomic_load_explicit(&visual_pipeline.requested_aram_map, memory_order_acquire);
+            software_spc_audition(player.backend, visual_voice_filter(request));
             const uint32_t render_started_us = time_us_32();
             (void)player_render_block(&player, block, &block_info);
             i2s_output_report_render_time(time_us_32() - render_started_us);
             if (pcm_queue_write_block(&pcm_queue, block, &block_info)) {
                 visual_pipeline_service(&visual_pipeline, &player, &pcm_queue, true);
-                spectrum_offer(&spectrum_tap, visual_pipeline.processed_aram_request,
-                               block, &block_info, &pcm_queue);
+                spectrum_offer(&spectrum_tap, visual_pipeline.processed_aram_request, block,
+                               &block_info, &pcm_queue);
             }
         } else {
             /* Forced requests are serviced here only when the audio queue has headroom. */

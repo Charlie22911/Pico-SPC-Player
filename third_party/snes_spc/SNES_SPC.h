@@ -58,6 +58,7 @@ public:
 	// Reduces emulation accuracy.
 	enum { voice_count = 8 };
 	void mute_voices( int mask );
+	void audition( unsigned mask ) { dsp.audition( mask ); }
 	
 	// If true, prevents channels and global volumes from being phase-negated.
 	// Only supported by fast DSP.

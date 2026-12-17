@@ -12,11 +12,10 @@
 #include "visualizer/spectrum.h"
 #include "visualizer/visual_request.h"
 
-static void preview_history(aram_view_t *view, aram_activity_snapshot_t *activity,
-                            uint8_t *reads, uint8_t *writes, uint8_t *executes,
-                            ui_screen_t screen) {
-    activity->request = visual_request(1u, screen == UI_SCREEN_WATERFALL ? VISUAL_WATERFALL :
-                                       VISUAL_VOICES, 0u, false);
+static void preview_history(aram_view_t *view, aram_activity_snapshot_t *activity, uint8_t *reads,
+                            uint8_t *writes, uint8_t *executes, ui_screen_t screen) {
+    activity->request = visual_request(
+        1u, screen == UI_SCREEN_WATERFALL ? VISUAL_WATERFALL : VISUAL_VOICES, 0u, false);
     if (screen == UI_SCREEN_VOICE_MAP) {
         memset(reads, 0, ARAM_ACTIVITY_BITMAP_BYTES);
         for (unsigned voice = 0u; voice < 8u; ++voice) {
@@ -49,7 +48,12 @@ static void preview_history(aram_view_t *view, aram_activity_snapshot_t *activit
     }
 }
 
-static void preview_spectrum(aram_view_t *view) {
+static bool preview_spectrum(aram_view_t *view, const uint8_t *image, size_t size) {
+    software_spc_backend_t *backend = image ? software_spc_create() : NULL;
+    if (image && (!backend || software_spc_load(backend, image, size, 1) != NULL)) {
+        software_spc_destroy(backend);
+        return false;
+    }
     static spectrum_analyzer_t analyzer;
     static spectrum_tap_t tap;
     static pcm_queue_t queue;
@@ -61,9 +65,19 @@ static void preview_spectrum(aram_view_t *view) {
     pcm_block_info_t info = {.generation = 1u};
     for (unsigned i = 0; i < 2u; ++i)
         (void)pcm_queue_write_block(&queue, frames, &info);
-    for (unsigned block = 0u; block < HISTORY_HEIGHT * blocks_per_row; ++block) {
+    int16_t samples[PCM_BLOCK_FRAMES * SOFTWARE_SPC_CHANNELS];
+    const unsigned history_rows = view->wide ? HISTORY_FULL_HEIGHT : HISTORY_HEIGHT;
+    for (unsigned block = 0u; block < history_rows * blocks_per_row; ++block) {
+        if (backend && software_spc_render(backend, samples, PCM_BLOCK_FRAMES) != NULL) {
+            software_spc_destroy(backend);
+            return false;
+        }
         const unsigned row = block / blocks_per_row;
         for (unsigned i = 0u; i < PCM_BLOCK_FRAMES; ++i) {
+            if (backend) {
+                frames[i] = pcm_pack_i2s(samples[2u * i], samples[2u * i + 1u]);
+                continue;
+            }
             const unsigned t = i + block * PCM_BLOCK_FRAMES;
             const double phase = 6.283185307179586 * (double)(t % 1024u) / 1024.0;
             const double bass = sin(phase * (6u + row / 10u % 7u)) * 15000.0;
@@ -78,6 +92,42 @@ static void preview_spectrum(aram_view_t *view) {
         spectrum_offer(&tap, request, frames, &info, &queue);
         (void)spectrum_poll(&analyzer, &tap, view, request, 1u, info.track_frame_end);
     }
+    software_spc_destroy(backend);
+    return true;
+}
+
+static bool preview_spc_history(aram_view_t *view, aram_activity_snapshot_t *activity,
+                                uint8_t *reads, uint8_t *writes, uint8_t *executes,
+                                ui_screen_t screen, const uint8_t *image, size_t size) {
+    software_spc_backend_t *backend = software_spc_create();
+    bool ok = backend && software_spc_load(backend, image, size, 1) == NULL;
+    int16_t samples[PCM_BLOCK_FRAMES * SOFTWARE_SPC_CHANNELS];
+    const bool waterfall = screen == UI_SCREEN_WATERFALL;
+    activity->request = visual_request(1u, waterfall ? VISUAL_WATERFALL : VISUAL_VOICES, 0u, false);
+    if (waterfall)
+        software_spc_set_aram_visualizer(backend, reads, writes, executes);
+    else
+        software_spc_set_voice_trace(backend, reads, 0u);
+
+    /* Advance past the intro, then collect one activity interval at a time. */
+    for (unsigned block = 0; ok && block < 125u; ++block)
+        ok = software_spc_render(backend, samples, PCM_BLOCK_FRAMES) == NULL;
+    const unsigned rows = waterfall ? HISTORY_HEIGHT : 1u;
+    for (unsigned row = 0; ok && row < rows; ++row) {
+        memset(reads, 0, ARAM_ACTIVITY_BITMAP_BYTES);
+        memset(writes, 0, ARAM_ACTIVITY_BITMAP_BYTES);
+        memset(executes, 0, ARAM_ACTIVITY_BITMAP_BYTES);
+        const unsigned blocks = waterfall ? 6u + (row % 4u == 3u) : 16u;
+        for (unsigned block = 0; ok && block < blocks; ++block)
+            ok = software_spc_render(backend, samples, PCM_BLOCK_FRAMES) == NULL;
+        activity->interval = row + 1u;
+        if (ok && waterfall)
+            aram_view_apply_waterfall(view, activity);
+        else if (ok)
+            aram_view_apply_voices(view, activity);
+    }
+    software_spc_destroy(backend);
+    return ok;
 }
 
 static void write_u16(FILE *file, uint16_t value) {
@@ -187,16 +237,16 @@ int main(int argc, char **argv) {
     if (argc == 5 && spc_image == NULL)
         return 1;
 
-    uint8_t *pixels = calloc(UI_INDEXED4_STRIDE(450u) * 600u, sizeof(*pixels));
+    uint8_t *pixels = calloc(UI_INDEXED4_STRIDE(UI_WIDTH) * UI_HEIGHT, sizeof(*pixels));
     if (pixels == NULL) {
         free(spc_image);
         return 1;
     }
     ui_canvas_t canvas = {
         .pixels = pixels,
-        .width = 450u,
-        .height = 600u,
-        .stride_bytes = UI_INDEXED4_STRIDE(450u),
+        .width = UI_WIDTH,
+        .height = UI_HEIGHT,
+        .stride_bytes = UI_INDEXED4_STRIDE(UI_WIDTH),
     };
     spc_metadata_t metadata = {
         .has_id666 = true,
@@ -271,14 +321,24 @@ int main(int argc, char **argv) {
     aram_view_t aram_view;
     aram_view_init(&aram_view);
     aram_view_apply(&aram_view, &activity_snapshot);
-    if (screen == UI_SCREEN_VOICE_MAP || screen == UI_SCREEN_WATERFALL)
-        preview_history(&aram_view, &activity_snapshot, aram_read, aram_write, aram_execute,
-                        (ui_screen_t)screen);
-    if (screen == UI_SCREEN_SPECTRUM)
-        preview_spectrum(&aram_view);
-    if ((screen == (unsigned long)UI_SCREEN_PLAYER ||
-         screen == (unsigned long)UI_SCREEN_ARAM) &&
-        variant != 0u)
+    if (screen == UI_SCREEN_VOICE_MAP || screen == UI_SCREEN_WATERFALL) {
+        if (!spc_image) {
+            preview_history(&aram_view, &activity_snapshot, aram_read, aram_write, aram_execute,
+                            (ui_screen_t)screen);
+        } else if (!preview_spc_history(&aram_view, &activity_snapshot, aram_read, aram_write,
+                                        aram_execute, (ui_screen_t)screen, spc_image, spc_size)) {
+            free(pixels);
+            free(spc_image);
+            return 1;
+        }
+    }
+    if (screen == UI_SCREEN_SPECTRUM && !preview_spectrum(&aram_view, spc_image, spc_size)) {
+        free(pixels);
+        free(spc_image);
+        return 1;
+    }
+    if ((screen == (unsigned long)UI_SCREEN_PLAYER || screen == (unsigned long)UI_SCREEN_ARAM) &&
+        (variant & 1u) != 0u)
         apply_aram_data(&aram_view, spc_image != NULL ? aram_data : NULL);
 
     spc_library_catalog_t catalog;
@@ -308,11 +368,17 @@ int main(int argc, char **argv) {
         .index = {{.name = "NIGHT DRIVE", .occupied = true},
                   {.name = "FAVORITES", .occupied = true},
                   {.name = "QUIET TRACKS", .occupied = true}},
-        .tracks = playlist_tracks, .id = 1u, .indexed = true, .opened = true,
-        .count = 3u, .saved_count = 3u, .capacity = PLAYLIST_TRACK_LIMIT, .cursor = 1u,
+        .tracks = playlist_tracks,
+        .id = 1u,
+        .indexed = true,
+        .opened = true,
+        .count = 3u,
+        .saved_count = 3u,
+        .capacity = PLAYLIST_TRACK_LIMIT,
+        .cursor = 1u,
     };
-    const char *source_file = spc_image == NULL ? "Moonlit Harbor.spc"
-                                                : filename_from_path(argv[4]);
+    const char *source_file =
+        spc_image == NULL ? "Moonlit Harbor.spc" : filename_from_path(argv[4]);
     const ui_model_t model = {
         .player_ready = true,
         .has_track = true,
@@ -360,6 +426,10 @@ int main(int argc, char **argv) {
     ui_t ui;
     ui_init(&ui, &model);
     ui.screen = (ui_screen_t)screen;
+    ui.full_plot =
+        (variant & 2u) != 0u &&
+        (screen == UI_SCREEN_ARAM || screen == UI_SCREEN_PLAYER || screen == UI_SCREEN_VOICE_MAP ||
+         screen == UI_SCREEN_WATERFALL || screen == UI_SCREEN_SPECTRUM);
     if (screen == UI_SCREEN_VOICE_MAP || screen == UI_SCREEN_WATERFALL ||
         screen == UI_SCREEN_SPECTRUM)
         ui.aram_mode_request = aram_view.request;
@@ -374,12 +444,12 @@ int main(int argc, char **argv) {
         strcpy(ui.playlists.labels[1], "Moonlit Harbor");
         strcpy(ui.playlists.labels[2], "Morning Ferry");
     }
-    if ((ui.screen == UI_SCREEN_PLAYER || ui.screen == UI_SCREEN_ARAM) && variant != 0u) {
+    if ((ui.screen == UI_SCREEN_PLAYER || ui.screen == UI_SCREEN_ARAM) && (variant & 1u) != 0u) {
         ui.aram_data_mode = true;
         ui.aram_mode_request = 1u;
     } else if (ui.screen == UI_SCREEN_DSP) {
-        ui.dsp_page = (uint8_t)(variant != 0u);
-    } else if (ui.screen == UI_SCREEN_LIBRARY && variant != 0u) {
+        ui.dsp_page = (uint8_t)((variant & 1u) != 0u);
+    } else if (ui.screen == UI_SCREEN_LIBRARY && (variant & 1u) != 0u) {
         ui.library.selected_folder = 0u;
         ui.library.tracks_visible = true;
         ui_library_sync(&ui.library, &ui.model.library);
@@ -397,16 +467,16 @@ int main(int argc, char **argv) {
         free(spc_image);
         return 1;
     }
-    const uint32_t row_bytes = 1352u;
-    const uint32_t image_bytes = row_bytes * 600u;
+    const uint32_t row_bytes = UI_WIDTH * 3u;
+    const uint32_t image_bytes = row_bytes * UI_HEIGHT;
     fputc('B', output);
     fputc('M', output);
     write_u32(output, 54u + image_bytes);
     write_u32(output, 0u);
     write_u32(output, 54u);
     write_u32(output, 40u);
-    write_u32(output, 450u);
-    write_u32(output, 600u);
+    write_u32(output, UI_WIDTH);
+    write_u32(output, UI_HEIGHT);
     write_u16(output, 1u);
     write_u16(output, 24u);
     write_u32(output, 0u);
@@ -416,28 +486,30 @@ int main(int argc, char **argv) {
     write_u32(output, 0u);
     write_u32(output, 0u);
 
-    for (int y = 599; y >= 0; --y) {
-        for (int x = 0; x < 450; ++x) {
+    for (int y = UI_HEIGHT - 1; y >= 0; --y) {
+        for (int x = 0; x < UI_WIDTH; ++x) {
             const uint8_t index = ui_canvas_get_pixel(&canvas, (uint16_t)x, (uint16_t)y);
-            const ui_rect_t data_map =
-                ui.screen == UI_SCREEN_PLAYER ? UI_RECT_PLAYER_ARAM_MAP : UI_ARAM_LARGE_MAP;
-            const ui_rect_t data_scale = ui.screen == UI_SCREEN_PLAYER
-                                             ? UI_RECT_PLAYER_ARAM_DATA_SCALE
-                                             : UI_ARAM_DATA_SCALE;
-            const bool data_palette = ui.aram_data_mode &&
-                                      (ui.screen == UI_SCREEN_PLAYER ||
-                                       ui.screen == UI_SCREEN_ARAM) &&
-                                      (inside(data_map, x, y) || inside(data_scale, x, y));
-            const bool spectrum_palette = ui.screen == UI_SCREEN_SPECTRUM &&
-                (inside(UI_HISTORY_PLOT, x, y) || inside(UI_SPECTRUM_SCALE, x, y));
-            const uint16_t pixel = data_palette || spectrum_palette ?
-                                   ui_aram_data_palette_rgb565[index] : ui_palette_rgb565[index];
+            const ui_rect_t data_map = ui_plot_rect(&ui);
+            const ui_rect_t data_scale =
+                ui.screen == UI_SCREEN_PLAYER ? UI_RECT_PLAYER_ARAM_DATA_SCALE : UI_ARAM_DATA_SCALE;
+            const bool data_palette =
+                ui.aram_data_mode &&
+                (ui.screen == UI_SCREEN_PLAYER || ui.screen == UI_SCREEN_ARAM) &&
+                ((inside(data_map, x, y) && ui_image_ready(&ui, ARAM_VIEW_DATA)) ||
+                 inside(ui.full_plot ? (ui_rect_t){16, 116, 36, 224} : data_scale, x, y));
+            const bool spectrum_palette =
+                ui.screen == UI_SCREEN_SPECTRUM &&
+                ((inside(ui_plot_rect(&ui), x, y) && ui_image_ready(&ui, ARAM_VIEW_SPECTRUM)) ||
+                 inside(ui.full_plot ? (ui_rect_t){108, 408, 384, 12} : UI_SPECTRUM_SCALE, x, y));
+            const bool sample = ui.screen == UI_SCREEN_SETTINGS && !ui.diagnostics &&
+                                inside(UI_PALETTE_SAMPLE, x, y);
+            const uint16_t pixel = data_palette || spectrum_palette || sample
+                                       ? ui_secondary_palette(&ui)[index]
+                                       : ui_palette_rgb565[index];
             fputc((int)((pixel & 31u) * 255u / 31u), output);
             fputc((int)(((pixel >> 5u) & 63u) * 255u / 63u), output);
             fputc((int)(((pixel >> 11u) & 31u) * 255u / 31u), output);
         }
-        fputc(0, output);
-        fputc(0, output);
     }
     const bool ok = fclose(output) == 0;
     free(pixels);

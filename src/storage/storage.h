@@ -24,6 +24,9 @@ typedef enum {
 } storage_state_t;
 
 typedef struct {
+    /* Unused tail after the fixed catalog, owned by the display core. */
+    uint8_t *visual_workspace;
+    size_t visual_capacity;
     FATFS *filesystem;
     spc_library_catalog_t *catalog;
     storage_mailbox_t mailbox;
@@ -40,7 +43,7 @@ typedef struct {
     char current_path[SPC_PATH_CAPACITY];
     char pending_path[SPC_PATH_CAPACITY];
     spc_track_ref_t requested_track;
-    spc_track_ref_t visible_requests[3];
+    spc_track_ref_t visible_requests[4];
     visible_title_t visible_result;
     uint32_t visible_page_revision;
     uint32_t current_file_size;

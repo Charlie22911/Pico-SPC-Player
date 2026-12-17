@@ -97,6 +97,11 @@ uint64_t software_spc_generated_frames(const software_spc_backend_t *backend) {
     return backend == nullptr ? 0 : backend->generated_frames;
 }
 
+void software_spc_audition(software_spc_backend_t *backend, uint8_t mask) {
+    if (backend != nullptr)
+        backend->core.audition(mask);
+}
+
 void software_spc_set_voice_trace(software_spc_backend_t *backend, uint8_t *trace, uint8_t filter) {
     if (backend != nullptr)
         backend->core.set_voice_trace(trace, filter);

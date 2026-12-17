@@ -35,9 +35,9 @@ typedef struct {
     uint32_t prepared_folder_revision;
     uint16_t prepared_page;
     uint8_t prepared_count;
-    visible_title_t visible[3];
-    uint32_t row_epoch_ms[3];
-    int16_t row_offset[3];
+    visible_title_t visible[UI_ROWS];
+    uint32_t row_epoch_ms[UI_ROWS];
+    int16_t row_offset[UI_ROWS];
     bool title_request_pending;
 } ui_library_t;
 

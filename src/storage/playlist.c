@@ -21,7 +21,11 @@ static struct {
     char line[SPC_PATH_CAPACITY + 2u];
     uint32_t checksum;
     uint16_t row, exclude, line_length;
-    uint8_t scan_id, scan_slot;
+    DIR directory;
+    FILINFO entry;
+    uint64_t slots;
+    unsigned total_slots, scanned;
+    bool listing;
     bool file_open, try_other;
 } job;
 
@@ -223,8 +227,10 @@ bool playlist_index(void) {
         return false;
     memset(view.index, 0, sizeof(view.index));
     view.indexed = false;
-    job.scan_id = 1u;
-    job.scan_slot = 0u;
+    job.listing = false;
+    job.slots = 0;
+    job.total_slots = job.scanned = 0;
+    view.progress = 0;
     view.state = PLAYLIST_INDEXING;
     note("READING PLAYLISTS");
     return true;
@@ -240,6 +246,8 @@ bool playlist_open(uint8_t id) {
     view.cursor = PLAYLIST_NO_TRACK;
     job.pending = view.index[id - 1u];
     job.try_other = true;
+    job.row = 0u;
+    view.progress = 0;
     view.state = PLAYLIST_OPENING;
     note("OPENING PLAYLIST");
     return true;
@@ -250,6 +258,7 @@ static bool save(playlist_info_t info, uint16_t exclude) {
     job.exclude = exclude;
     job.row = 0u;
     job.checksum = UINT32_MAX;
+    view.progress = 0;
     view.state = PLAYLIST_SAVING;
     note("SAVING");
     return true;
@@ -360,6 +369,7 @@ static void open_failed(const char *message) {
         memset(&job.pending, 0, sizeof(job.pending));
         job.pending.slot = (uint8_t)(view.index[view.id - 1u].slot ^ 1u);
         job.try_other = false;
+        job.row = 0u;
     } else {
         view.state = PLAYLIST_IDLE;
         note(message);
@@ -394,6 +404,7 @@ static void poll_open(void) {
     } else if (read_checksum()) {
         close_file();
         view.index[view.id - 1u] = job.pending;
+        ++view.content_revision;
         view.count = view.saved_count = job.pending.count;
         view.opened = true;
         view.state = PLAYLIST_IDLE;
@@ -446,6 +457,7 @@ static void poll_save(void) {
                 --view.cursor;
         }
         view.index[view.id - 1u] = job.pending;
+        ++view.content_revision;
         view.count = view.saved_count = job.pending.count;
         view.opened = true;
         view.state = PLAYLIST_IDLE;
@@ -453,44 +465,78 @@ static void poll_save(void) {
     }
 }
 
+/* Enumerate once. Probing every absent slot performs a fresh path lookup
+ * through a potentially very large game directory for each missing file. */
+static void poll_index(void) {
+    if (!job.listing && job.total_slots == 0u) {
+        const FRESULT result = f_opendir(&job.directory, PLAYLIST_DIR);
+        if (result == FR_OK) {
+            job.listing = true;
+            return;
+        }
+        view.state = PLAYLIST_IDLE;
+        view.indexed = result == FR_NO_PATH || result == FR_NO_FILE;
+        note(view.indexed ? NULL : "COULD NOT READ PLAYLISTS");
+        return;
+    }
+    if (job.listing) {
+        const FRESULT result = f_readdir(&job.directory, &job.entry);
+        const char *name = job.entry.fname;
+        if (result == FR_OK && name[0]) {
+            if (strlen(name) == 8u && lower_ascii(name[0]) == 'p' &&
+                name[1] >= '0' && name[1] <= '9' && name[2] >= '0' && name[2] <= '9' &&
+                same_path(name + 4, ".lst")) {
+                const unsigned id = (unsigned)(name[1]-'0') * 10u + (unsigned)(name[2]-'0');
+                const int letter = lower_ascii(name[3]);
+                if (id && id <= PLAYLIST_LIMIT && (letter == 'a' || letter == 'b')) {
+                    const unsigned bit = (id-1u)*2u + (unsigned)(letter == 'b');
+                    job.slots |= UINT64_C(1) << bit;
+                }
+            }
+            return;
+        }
+        (void)f_closedir(&job.directory);
+        job.listing = false;
+        if (result != FR_OK) {
+            view.state = PLAYLIST_IDLE;
+            note("COULD NOT READ PLAYLISTS");
+            return;
+        }
+        job.total_slots = (unsigned)__builtin_popcountll(job.slots);
+    }
+    if (job.slots) {
+        const unsigned bit = (unsigned)__builtin_ctzll(job.slots);
+        job.slots &= job.slots - 1u;
+        playlist_info_t info = {0};
+        playlist_info_t *best = &view.index[bit/2u];
+        if (index_header((uint8_t)(bit/2u+1u), (uint8_t)(bit&1u), &info) != FR_OK) {
+            view.state = PLAYLIST_IDLE;
+            note("COULD NOT READ PLAYLISTS");
+            return;
+        }
+        if (!best->occupied || (info.revision != 0u &&
+            (best->revision == 0u || (int32_t)(info.revision - best->revision) > 0)))
+            *best = info;
+        view.progress = (uint8_t)(++job.scanned * 100u / job.total_slots);
+        return;
+    }
+    view.indexed = true;
+    view.state = PLAYLIST_IDLE;
+    note(NULL);
+}
+
 void playlist_poll(void) {
     switch (view.state) {
     case PLAYLIST_INDEXING:
-        if (job.scan_id > PLAYLIST_LIMIT) {
-            view.indexed = true;
-            view.state = PLAYLIST_IDLE;
-            note(NULL);
-        } else {
-            playlist_info_t info = {0};
-            playlist_info_t *best = &view.index[job.scan_id - 1u];
-            const FRESULT result = index_header(job.scan_id, job.scan_slot, &info);
-            if (result == FR_NO_PATH) {
-                view.indexed = true;
-                view.state = PLAYLIST_IDLE;
-                note(NULL);
-                break;
-            }
-            if (result != FR_OK && result != FR_NO_FILE) {
-                view.state = PLAYLIST_IDLE;
-                note("COULD NOT READ PLAYLISTS");
-                break;
-            }
-            if (result == FR_OK && (!best->occupied || (info.revision != 0u &&
-                (best->revision == 0u || (int32_t)(info.revision - best->revision) > 0))))
-                *best = info;
-            if (job.scan_slot == 0u)
-                job.scan_slot = 1u;
-            else {
-                job.scan_slot = 0u;
-                ++job.scan_id;
-            }
-        }
+        poll_index();
         break;
     case PLAYLIST_OPENING:
         poll_open();
+        view.progress = (uint8_t)(100u * job.row / (job.pending.count + 1u));
         break;
     case PLAYLIST_SAVING:
         poll_save();
+        view.progress = (uint8_t)(100u * job.row / (job.pending.count + 1u));
         break;
     default:
         break;

@@ -27,6 +27,8 @@ void visual_pipeline_init(visual_pipeline_t *pipeline, uint8_t initial_hz) {
     pipeline->published_map_generation = UINT32_MAX;
     pipeline->processed_aram_request = 0u;
     pipeline->waterfall_interval = 0u;
+    pipeline->backdrop_countdown = 0u;
+    pipeline->refilling_audio = false;
 }
 
 void visual_pipeline_bind_backend(visual_pipeline_t *pipeline, software_spc_backend_t *backend) {
@@ -42,9 +44,15 @@ void visual_pipeline_bind_backend(visual_pipeline_t *pipeline, software_spc_back
     uint8_t *write;
     uint8_t *execute;
     aram_activity_producer_maps(&pipeline->activity, &read, &write, &execute);
-    if (visual_mode(request) == VISUAL_VOICES)
-        software_spc_set_voice_trace(backend, read, visual_voice_filter(request));
-    else
+    if (visual_mode(request) == VISUAL_VOICES) {
+        const uint8_t filter = visual_voice_filter(request);
+        /* Multiple selections use the grouped trace. Core 1 masks the groups. */
+        const bool single = filter != 0u && !(filter & (filter - 1u));
+        software_spc_set_voice_trace(backend, read,
+                                     single                    ? filter
+                                     : (request & VISUAL_FINE) ? UINT8_MAX
+                                                               : 0u);
+    } else
         software_spc_set_aram_visualizer(backend, read, write, execute);
 }
 
@@ -92,6 +100,7 @@ void visual_pipeline_service(visual_pipeline_t *pipeline, player_t *player,
         if (generation_changed || waterfall)
             pipeline->rate.phase = 0u;
         pipeline->waterfall_interval = 0u;
+        pipeline->backdrop_countdown = 0u;
         pipeline->processed_aram_request = request;
         aram_activity_restart(&pipeline->activity, player->generation);
         visual_pipeline_bind_backend(pipeline, player->backend);
@@ -106,7 +115,8 @@ void visual_pipeline_service(visual_pipeline_t *pipeline, player_t *player,
     if (paused) {
         pipeline->rate.phase = 0u;
     }
-    visual_rate_set(&pipeline->rate, waterfall ? 20u : visual_pipeline_requested_hz(pipeline));
+    visual_rate_set(&pipeline->rate, waterfall ? waterfall_hz(history_speed(request))
+                                               : visual_pipeline_requested_hz(pipeline));
     const bool scheduled =
         allow_scheduled && !paused && visual_rate_advance(&pipeline->rate, PCM_BLOCK_FRAMES);
     if ((!forced || waterfall) && !scheduled) {
@@ -121,25 +131,33 @@ void visual_pipeline_service(visual_pipeline_t *pipeline, player_t *player,
     if (scheduled)
         atomic_fetch_add_explicit(&pipeline->maps_scheduled, 1u, memory_order_relaxed);
 
+    /* Keep accumulating trace bits while the PCM producer catches up.
+     * With 8 ms blocks, pause publication below 32 ms and resume at 48 ms.
+     * An unpublished mode change remains pending for the next service pass. */
+    const size_t queued_frames = PCM_QUEUE_CAPACITY - pcm_queue_space(pcm_queue);
+    if (queued_frames < 4u * PCM_BLOCK_FRAMES)
+        pipeline->refilling_audio = true;
+    else if (queued_frames >= 6u * PCM_BLOCK_FRAMES)
+        pipeline->refilling_audio = false;
+    if (pipeline->refilling_audio) {
+        if (scheduled)
+            atomic_fetch_add_explicit(&pipeline->maps_headroom, 1u, memory_order_relaxed);
+        return;
+    }
+
     bool map_published = false;
     if (data_mode) {
-        /* A heatmap copies 32 KiB, so audio retains two complete queued blocks first. */
-        const size_t queued_frames = PCM_QUEUE_CAPACITY - pcm_queue_space(pcm_queue);
-        if (queued_frames >= PCM_BLOCK_FRAMES * 2u) {
-            uint8_t *pixels = aram_data_begin_write(&pipeline->data);
-            if (pixels != NULL) {
-                if (software_spc_capture_aram_heatmap(player->backend, pixels)) {
-                    aram_data_publish(&pipeline->data, request, player->generation,
-                                      ++pipeline->data_sequence);
-                    map_published = true;
-                } else {
-                    aram_data_cancel_write(&pipeline->data);
-                }
-            } else if (scheduled) {
-                atomic_fetch_add_explicit(&pipeline->maps_busy, 1u, memory_order_relaxed);
+        uint8_t *pixels = aram_data_begin_write(&pipeline->data);
+        if (pixels != NULL) {
+            if (software_spc_capture_aram_heatmap(player->backend, pixels)) {
+                aram_data_publish(&pipeline->data, request, player->generation,
+                                  ++pipeline->data_sequence);
+                map_published = true;
+            } else {
+                aram_data_cancel_write(&pipeline->data);
             }
         } else if (scheduled) {
-            atomic_fetch_add_explicit(&pipeline->maps_headroom, 1u, memory_order_relaxed);
+            atomic_fetch_add_explicit(&pipeline->maps_busy, 1u, memory_order_relaxed);
         }
     } else if (aram_activity_publish_request(&pipeline->activity, request)) {
         visual_pipeline_bind_backend(pipeline, player->backend);
@@ -148,6 +166,24 @@ void visual_pipeline_service(visual_pipeline_t *pipeline, player_t *player,
         atomic_fetch_add_explicit(&pipeline->maps_busy, 1u, memory_order_relaxed);
     }
 
+    /* Reuse the single data mailbox at about 4 Hz. An occupied mailbox
+     * or low PCM headroom skips the copy without delaying activity. */
+    if ((request & VISUAL_BACKDROP) && !data_mode && !waterfall && map_published) {
+        if (pipeline->backdrop_countdown != 0u) {
+            --pipeline->backdrop_countdown;
+        } else if (pcm_queue_space(pcm_queue) <= PCM_QUEUE_CAPACITY - 2u * PCM_BLOCK_FRAMES) {
+            uint8_t *pixels = aram_data_begin_write(&pipeline->data);
+            if (pixels != NULL) {
+                if (software_spc_capture_aram_heatmap(player->backend, pixels)) {
+                    aram_data_publish(&pipeline->data, request, player->generation,
+                                      ++pipeline->data_sequence);
+                    pipeline->backdrop_countdown = visual_pipeline_requested_hz(pipeline) / 4u - 1u;
+                } else {
+                    aram_data_cancel_write(&pipeline->data);
+                }
+            }
+        }
+    }
     if (map_published) {
         atomic_fetch_add_explicit(&pipeline->maps_published, 1u, memory_order_relaxed);
         pipeline->published_map_request = request;

@@ -39,8 +39,9 @@ because the preceding report was still queued or formatting did not fit.
 | `STORAGE` | Card state, current file, storage error, and log-formatting maximum. |
 | `ECHO` | Copied DSP echo state for the current playback generation, including enable mask, address, size, feedback, and output volumes. |
 
-Waterfall targets 20 rows per second. Spectrum analyzes 1,024 stereo frames per row
-(31.25 rows per second). Its `requested` field indicates the UI polling rate. Spectrum
+Waterfall targets 5, 10, 20 or 40 rows per second. Spectrum analyzes 1,024 stereo frames
+per window and advances one row every 128, 64, 32 or 16 ms. Its `requested` field
+indicates the UI model rate. Spectrum
 uses a separate PCM queue, so the ARAM publication counters stay idle. Voice Map,
 Waterfall and Spectrum suspend DSP register snapshots.
 

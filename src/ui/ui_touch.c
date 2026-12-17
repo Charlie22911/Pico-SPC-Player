@@ -12,6 +12,7 @@ ui_touch_event_t ui_touch_update(ui_touch_t *touch, ui_screen_t screen, uint16_t
                                  bool pressed) {
     if (pressed && !touch->pressed) {
         touch->pressed = true;
+        touch->start_screen = screen;
         touch->cancelled = false;
         touch->start_x = x;
         touch->start_y = y;
@@ -33,8 +34,8 @@ ui_touch_event_t ui_touch_update(ui_touch_t *touch, ui_screen_t screen, uint16_t
 
     if (!pressed && touch->pressed) {
         const ui_target_t target = touch->target;
-        const bool activate =
-            !touch->cancelled && target != UI_TARGET_NONE && ui_hit_test(screen, x, y) == target;
+        const bool activate = !touch->cancelled && screen == touch->start_screen &&
+                              target != UI_TARGET_NONE && ui_hit_test(screen, x, y) == target;
         const bool was_cancelled = touch->cancelled;
         touch->pressed = false;
         touch->cancelled = false;

@@ -1,6 +1,8 @@
 #include "ui.h"
 
 #include <string.h>
+#include <stdio.h>
+#include "audio/pcm_format.h"
 
 #include "ui_dsp.h"
 #include "ui_aram.h"
@@ -18,9 +20,17 @@ static void copy_marquee_title(ui_t *ui) {
 }
 
 static void draw_header(const ui_t *ui, ui_canvas_t *canvas) {
-    ui_draw_text_marquee(canvas, (ui_rect_t){12, 10, 314, 24}, ui_track_title(ui), 3u,
-                         UI_COLOR_TEXT, ui->header_offset);
-    ui_draw_text_clipped(canvas, (ui_rect_t){12, 43, 314, 16}, ui_game_title(ui), 2u,
+    ui_draw_fill(canvas, (ui_rect_t){12, 72, 576, 2}, UI_COLOR_BORDER);
+    if (ui->screen != UI_SCREEN_PLAYER) {
+        ui_draw_button_scaled(canvas, UI_RECT_HEADER_BUTTON, "BACK", false,
+                              ui->pressed_target == UI_TARGET_CLOSE, 2);
+        return;
+    }
+    ui_draw_button_scaled(canvas, UI_RECT_HEADER_BUTTON, "FULL", false,
+                          ui->pressed_target == UI_TARGET_FULL, 2);
+    ui_draw_text_marquee(canvas, (ui_rect_t){14, 12, 282, 22}, ui_track_title(ui), 3, UI_COLOR_TEXT,
+                         ui->header_offset);
+    ui_draw_text_clipped(canvas, (ui_rect_t){14, 44, 282, 16}, ui_game_title(ui), 2,
                          UI_COLOR_SECONDARY);
     const char *state =
         !ui->model.player_ready
@@ -30,34 +40,43 @@ static void draw_header(const ui_t *ui, ui_canvas_t *canvas) {
         : ui->model.player_mode == PLAYER_FADING_FOR_LOAD || ui->model.player_mode == PLAYER_LOADING
             ? "LOADING"
         : !ui->model.has_track ? "SELECT A TRACK"
-        : ui->model.paused     ? (ui->model.source_embedded ? "PAUSED  EMBEDDED" : "PAUSED  SD")
-                               : (ui->model.source_embedded ? "PLAYING  EMBEDDED" : "PLAYING  SD");
+        : ui->model.paused     ? (ui->model.source_embedded ? "PAUSED DEMO" : "PAUSED  SD")
+                               : (ui->model.source_embedded ? "PLAYING DEMO" : "PLAYING  SD");
     const uint8_t color =
         (!ui->model.player_ready || ui->command_rejected || ui->model.player_mode == PLAYER_ERROR)
             ? UI_COLOR_ERROR
             : UI_COLOR_ACCENT;
-    ui_draw_text_clipped(canvas, (ui_rect_t){12, 69, 314, 16}, state, 2u, color);
-    ui_draw_button(canvas,
-                   ui_target_rect(ui->screen, ui->screen == UI_SCREEN_PLAYER ? UI_TARGET_VIEW
-                                                                             : UI_TARGET_CLOSE),
-                   ui->screen == UI_SCREEN_PLAYER ? "VIEW" : "CLOSE", false,
-                   ui->pressed_target ==
-                       (ui->screen == UI_SCREEN_PLAYER ? UI_TARGET_VIEW : UI_TARGET_CLOSE));
+    ui_draw_text_clipped(canvas, (ui_rect_t){304, 12, 180, 16}, state, 2, color);
+    const unsigned seconds = (unsigned)(ui->model.track_frames / PCM_SAMPLE_RATE);
+    char time[24];
+    snprintf(time, sizeof(time), "%u:%02u / INF", seconds / 60u, seconds % 60u);
+    ui_draw_text_clipped(canvas, (ui_rect_t){304, 44, 180, 16}, time, 2, UI_COLOR_TEXT);
 }
 
 static void draw_transport(const ui_t *ui, ui_canvas_t *canvas) {
-    ui_draw_button(canvas, UI_RECT_VOLUME, "VOLUME", ui->screen == UI_SCREEN_VOLUME,
-                   ui->pressed_target == UI_TARGET_VOLUME);
-    ui_draw_button(canvas, UI_RECT_PLAY_PAUSE,
-                   !ui->model.has_track || ui->model.paused ? "PLAY" : "PAUSE", false,
-                   ui->pressed_target == UI_TARGET_PLAY_PAUSE);
-    ui_draw_button(canvas, UI_RECT_RESTART, "RESTART", false,
-                   ui->pressed_target == UI_TARGET_RESTART);
+    if (ui->screen == UI_SCREEN_PLAYLIST_NAME)
+        return;
+    char volume[12];
+    snprintf(volume, sizeof(volume), "VOL %u%%", (unsigned)ui->model.volume_step * 100u / 8u);
+    const ui_target_t targets[] = {UI_TARGET_VIEW, UI_TARGET_HOME_LIBRARY, UI_TARGET_VOLUME,
+                                   UI_TARGET_PLAY_PAUSE, UI_TARGET_RESTART};
+    const char *labels[] = {"VIEWS", "LIBRARY", volume,
+                            !ui->model.has_track || ui->model.paused ? "PLAY" : "PAUSE", "RESTART"};
+    for (unsigned i = 0; i < 5; ++i) {
+        const ui_rect_t b = ui_target_rect(ui->screen, targets[i]);
+        const bool down = ui->pressed_target == targets[i];
+        const bool locked = i < 2u && (ui->playlists.adding || ui->playlists.volume_open);
+        if (locked)
+            ui_draw_centered(canvas, b, labels[i], 2, UI_COLOR_BORDER);
+        else
+            ui_draw_button_scaled(canvas, b, labels[i], false, i == 3u ? !down : down, 2);
+    }
 }
 
 void ui_init(ui_t *ui, const ui_model_t *model) {
     *ui = (ui_t){0};
     ui->screen = UI_SCREEN_PLAYER;
+    ui->brightness = 60u;
     ui->model = *model;
     ui->header_epoch_ms = model->animation_ms;
     ui->track_epoch_ms = model->animation_ms;
@@ -109,6 +128,10 @@ bool ui_set_model(ui_t *ui, const ui_model_t *model) {
 
 void ui_render(const ui_t *ui, ui_canvas_t *canvas) {
     ui_canvas_clear(canvas, UI_COLOR_BACKGROUND);
+    if (ui->full_plot) {
+        ui_full_draw(ui, canvas);
+        return;
+    }
     draw_header(ui, canvas);
     switch (ui->screen) {
     case UI_SCREEN_PLAYER:
@@ -133,8 +156,7 @@ void ui_render(const ui_t *ui, ui_canvas_t *canvas) {
         const bool valid = ui->model.spc_snapshot != NULL &&
                            ui->model.spc_snapshot->generation == ui->model.generation &&
                            (ui->model.spc_snapshot->validity & voice_validity) == voice_validity;
-        ui_voices_draw_bank(canvas, ui->model.spc_snapshot, valid, ui->voice_bank,
-                            ui->pressed_target);
+        ui_voices_draw_all(canvas, ui->model.spc_snapshot, valid, ui->pressed_target);
         break;
     }
     case UI_SCREEN_VOICE_DETAIL: {
@@ -158,6 +180,9 @@ void ui_render(const ui_t *ui, ui_canvas_t *canvas) {
         ui_track_draw(ui, canvas);
         break;
     case UI_SCREEN_LIBRARY:
+        if (ui->playlists.adding && ui->model.playlist &&
+            ui->model.playlist->state != PLAYLIST_IDLE)
+            break;
         ui_library_draw(canvas, &ui->model.library, &ui->library, ui->pressed_target);
         break;
     case UI_SCREEN_LIBRARY_JUMP:
@@ -189,17 +214,7 @@ void ui_render_dirty(const ui_t *ui, ui_canvas_t *canvas, ui_dirty_t dirty) {
         return;
     }
     ui_canvas_set_clip(canvas, dirty.rect);
-    /* Routine scroll updates only copy the retained packed rows. Skip the
-     * background clear and all page drawing when the plot covers the clip. */
-    const aram_view_t *view = ui->model.aram_view;
-    if ((ui->screen == UI_SCREEN_WATERFALL || ui->screen == UI_SCREEN_SPECTRUM) &&
-        dirty.rect.x == UI_HISTORY_PLOT.x && dirty.rect.y == UI_HISTORY_PLOT.y &&
-        dirty.rect.width == UI_HISTORY_PLOT.width && dirty.rect.height == UI_HISTORY_PLOT.height &&
-        ui->model.has_track && view != NULL && view->valid &&
-        view->generation == ui->model.generation && view->request == ui->aram_mode_request &&
-        view->kind == (ui->screen == UI_SCREEN_SPECTRUM ? ARAM_VIEW_SPECTRUM : ARAM_VIEW_WATERFALL))
-        aram_history_blit(view, canvas, UI_HISTORY_PLOT.x, UI_HISTORY_PLOT.y);
-    else
+    if (!ui_blit_visual(ui, canvas, dirty.rect))
         ui_render(ui, canvas);
     ui_canvas_reset_clip(canvas);
 }
@@ -215,7 +230,15 @@ static void request_visual(ui_t *ui, visual_mode_t mode, unsigned voice, bool da
     if (ui->aram_mode_serial == 0u)
         ++ui->aram_mode_serial;
     ui->aram_data_mode = data_mode;
+    if (mode == VISUAL_WATERFALL)
+        voice = ui->waterfall_speed;
+    else if (mode == VISUAL_SPECTRUM)
+        voice = ui->spectrum_speed;
     ui->aram_mode_request = visual_request(ui->aram_mode_serial, mode, voice, data_mode);
+    if (ui->high_res && (mode == VISUAL_WATERFALL || mode == VISUAL_VOICES))
+        ui->aram_mode_request |= VISUAL_FINE;
+    if (ui->show_data && !data_mode && (mode == VISUAL_MAP || mode == VISUAL_VOICES))
+        ui->aram_mode_request |= VISUAL_BACKDROP;
     ui->aram_mode_request_pending = true;
 }
 
@@ -226,15 +249,21 @@ static void leave_visual(ui_t *ui) {
 }
 
 static bool activate(ui_t *ui, ui_target_t target, player_command_queue_t *commands) {
+    /* A queued save owns its selection until storage finishes. A Library
+     * tap must not replace that request or change its folder mid-write. */
+    if (ui->playlists.adding && ui->model.playlist != NULL &&
+        (ui->playlists.request.command != UI_PLAYLIST_NONE ||
+         ui->model.playlist->state != PLAYLIST_IDLE) &&
+        target != UI_TARGET_PLAY_PAUSE && target != UI_TARGET_RESTART)
+        return false;
     if (target == UI_TARGET_CLOSE && ui->screen == UI_SCREEN_VOLUME && ui->playlists.volume_open) {
         ui->screen = ui->playlists.return_from_volume;
         ui->playlists.volume_open = false;
         return true;
     }
     if (target >= UI_TARGET_PLAYLISTS ||
-        (target == UI_TARGET_CLOSE &&
-         (ui->screen >= UI_SCREEN_PLAYLISTS ||
-          (ui->screen == UI_SCREEN_LIBRARY && ui->playlists.adding))))
+        (target == UI_TARGET_CLOSE && (ui->screen >= UI_SCREEN_PLAYLISTS ||
+                                       (ui->screen == UI_SCREEN_LIBRARY && ui->playlists.adding))))
         return ui_playlist_activate(ui, target);
     if (target >= UI_TARGET_LIBRARY_JUMP_FIRST && target <= UI_TARGET_LIBRARY_JUMP_LAST) {
         if (!ui_library_jump(&ui->library, &ui->model.library, target))
@@ -243,14 +272,74 @@ static bool activate(ui_t *ui, ui_target_t target, player_command_queue_t *comma
         return true;
     }
     if (target >= UI_TARGET_TRACE_1 && target <= UI_TARGET_TRACE_8) {
-        const unsigned voice = (unsigned)target - UI_TARGET_TRACE_1 + 1u;
-        const bool selected = visual_voice_filter(ui->aram_mode_request) == (1u << (voice - 1u));
-        request_visual(ui, VISUAL_VOICES, selected ? 0u : voice, false);
+        const unsigned bit = 1u << (target - UI_TARGET_TRACE_1);
+        const unsigned mask = visual_voice_filter(ui->aram_mode_request) ^ bit;
+        request_visual(ui, VISUAL_VOICES, mask, false);
         return true;
     }
     switch (target) {
-    case UI_TARGET_VIEW:
+    case UI_TARGET_FULL:
+        ui->full_plot = true;
+        if (ui->high_res && (ui->screen == UI_SCREEN_SPECTRUM || ui->screen == UI_SCREEN_WATERFALL))
+            request_visual(ui, visual_mode(ui->aram_mode_request), 0u, false);
+        return true;
+    case UI_TARGET_DIAGNOSTICS:
+        ui->diagnostics = !ui->diagnostics;
+        return true;
+    case UI_TARGET_WATERFALL_SPEED:
+        ui->waterfall_speed = (uint8_t)((ui->waterfall_speed + 1u) & 3u);
+        return false;
+    case UI_TARGET_SPECTRUM_SPEED:
+        ui->spectrum_speed = (uint8_t)((ui->spectrum_speed + 1u) & 3u);
+        return false;
+    case UI_TARGET_SCALE:
+        ui->scale = (spectrum_scale_t)((ui->scale + 1u) % SCALE_COUNT);
+        return true;
+    case UI_TARGET_PALETTE:
+        ui->spectrum_palette = (uint8_t)((ui->spectrum_palette + 1u) % UI_SPECTRUM_PALETTES);
+        return true;
+    case UI_TARGET_HIGH_RES:
+    case UI_TARGET_BACKDROP:
+        if (!ui->model.aram_view || !ui->model.aram_view->workspace)
+            return false;
+        if (target == UI_TARGET_HIGH_RES)
+            ui->high_res = !ui->high_res;
+        else {
+            ui->show_data = !ui->show_data;
+            request_visual(ui, VISUAL_MAP, 0u, false);
+        }
+        return true;
+    case UI_TARGET_DIM:
+    case UI_TARGET_BRIGHTEN:
+        if (target == UI_TARGET_DIM && ui->brightness > 10u)
+            ui->brightness = (uint8_t)(ui->brightness - 10u);
+        if (target == UI_TARGET_BRIGHTEN && ui->brightness < 100u)
+            ui->brightness += 10u;
+        return true;
+    case UI_TARGET_FLIP:
+        ui->flipped = !ui->flipped;
+        return true;
+    case UI_TARGET_HOME_TRACK:
+        ui->screen = ui->model.has_track ? UI_SCREEN_TRACK : UI_SCREEN_LIBRARY;
         leave_visual(ui);
+        return true;
+    case UI_TARGET_HOME_VOICES:
+        leave_visual(ui);
+        ui->screen = UI_SCREEN_VOICES;
+        return true;
+    case UI_TARGET_HOME_LIBRARY:
+    case UI_TARGET_VIEW:
+        if (ui->playlists.adding || ui->playlists.volume_open ||
+            ui->playlists.request.command != UI_PLAYLIST_NONE ||
+            (ui->model.playlist && ui->model.playlist->state != PLAYLIST_IDLE))
+            return false;
+        ui->playlists.choosing_for_current = false;
+        ui->playlists.remove_mode = false;
+        leave_visual(ui);
+        if (target == UI_TARGET_HOME_LIBRARY) {
+            ui->screen = UI_SCREEN_LIBRARY;
+            return true;
+        }
         ui->screen = UI_SCREEN_VIEW_MENU;
         return true;
     case UI_TARGET_CLOSE:
@@ -261,8 +350,11 @@ static bool activate(ui_t *ui, ui_target_t target, player_command_queue_t *comma
             ui->screen = ui->screen == UI_SCREEN_VOICE_DETAIL ? UI_SCREEN_VOICES : UI_SCREEN_PLAYER;
         return true;
     case UI_TARGET_VOLUME:
+        if (ui->screen == UI_SCREEN_VOLUME)
+            return false;
         if (ui->playlists.adding || ui->screen >= UI_SCREEN_PLAYLISTS) {
-            if (ui->model.playlist->state != PLAYLIST_IDLE)
+            if (ui->model.playlist == NULL || ui->model.playlist->state != PLAYLIST_IDLE ||
+                ui->playlists.request.command != UI_PLAYLIST_NONE)
                 return false;
             ui->playlists.return_from_volume = ui->screen;
             ui->playlists.volume_open = true;
@@ -313,15 +405,12 @@ static bool activate(ui_t *ui, ui_target_t target, player_command_queue_t *comma
     case UI_TARGET_VOICE_CARD_2:
     case UI_TARGET_VOICE_CARD_3:
     case UI_TARGET_VOICE_CARD_4:
-        ui->voice_number =
-            (uint8_t)(ui->voice_bank * 4u + (uint8_t)(target - UI_TARGET_VOICE_CARD_1));
+    case UI_TARGET_VOICE_CARD_5:
+    case UI_TARGET_VOICE_CARD_6:
+    case UI_TARGET_VOICE_CARD_7:
+    case UI_TARGET_VOICE_CARD_8:
+        ui->voice_number = (uint8_t)(target - UI_TARGET_VOICE_CARD_1);
         ui->screen = UI_SCREEN_VOICE_DETAIL;
-        return true;
-    case UI_TARGET_VOICE_BANK_1_4:
-        ui->voice_bank = 0u;
-        return true;
-    case UI_TARGET_VOICE_BANK_5_8:
-        ui->voice_bank = 1u;
         return true;
     case UI_TARGET_DSP_MIX:
         ui->dsp_page = 0u;
@@ -332,6 +421,7 @@ static bool activate(ui_t *ui, ui_target_t target, player_command_queue_t *comma
     case UI_TARGET_LIBRARY_ROW_1:
     case UI_TARGET_LIBRARY_ROW_2:
     case UI_TARGET_LIBRARY_ROW_3:
+    case UI_TARGET_LIBRARY_ROW_4:
     case UI_TARGET_LIBRARY_BACK:
     case UI_TARGET_LIBRARY_PREV:
     case UI_TARGET_LIBRARY_NEXT: {
@@ -366,6 +456,10 @@ static bool activate(ui_t *ui, ui_target_t target, player_command_queue_t *comma
             if (ui->model.library.show_embedded) {
                 (void)enqueue(ui, commands, (player_command_t){PLAYER_COMMAND_LOAD_EMBEDDED, 0u});
             } else {
+                /* Do not abandon a name edit or pending song selection. */
+                if (ui->screen >= UI_SCREEN_PLAYLISTS || ui->playlists.adding ||
+                    ui->playlists.volume_open)
+                    return false;
                 leave_visual(ui);
                 ui->screen = UI_SCREEN_LIBRARY;
                 return true;
@@ -466,26 +560,28 @@ ui_dirty_t ui_update_animation(ui_t *ui, uint32_t animation_ms) {
         return dirty;
     ui->model.animation_ms = animation_ms;
     ui->model.library.animation_ms = animation_ms;
-    const int16_t header = ui_marquee_offset(ui_text_width(ui_track_title(ui), 3u), 314u,
+    if (ui->full_plot)
+        return dirty;
+    const int16_t header = ui_marquee_offset(ui_text_width(ui_track_title(ui), 3u), 282u,
                                              animation_ms - ui->header_epoch_ms);
-    if (header != ui->header_offset) {
+    if (ui->screen == UI_SCREEN_PLAYER && header != ui->header_offset) {
         ui->header_offset = header;
-        include_dirty(&dirty, (ui_rect_t){12, 10, 314, 24});
+        include_dirty(&dirty, (ui_rect_t){14, 12, 282, 22});
     }
     if (ui->screen == UI_SCREEN_TRACK) {
-        const int16_t track = ui_marquee_offset(ui_text_width(ui_track_title(ui), 3u), 426u,
+        const int16_t track = ui_marquee_offset(ui_text_width(ui_track_title(ui), 3u), 466u,
                                                 animation_ms - ui->track_epoch_ms);
         if (track != ui->track_offset) {
             ui->track_offset = track;
-            include_dirty(&dirty, (ui_rect_t){12, 134, 426, 24});
+            include_dirty(&dirty, (ui_rect_t){12, 12, 466, 22});
         }
     }
     if (ui->screen == UI_SCREEN_LIBRARY &&
         ui_library_update_offsets(&ui->library, &ui->model.library)) {
-        include_dirty(&dirty, (ui_rect_t){12, 146, 426, 282});
+        include_dirty(&dirty, (ui_rect_t){12, 84, 414, 282});
     }
     if (ui_playlist_animate(ui, animation_ms))
-        include_dirty(&dirty, (ui_rect_t){12, 148, 426, 196});
+        include_dirty(&dirty, (ui_rect_t){12, 84, 414, 282});
     return dirty;
 }
 
@@ -507,10 +603,42 @@ bool ui_take_aram_mode_request(ui_t *ui, uint32_t *request) {
 
 ui_dirty_t ui_handle_touch(ui_t *ui, uint16_t x, uint16_t y, bool pressed,
                            player_command_queue_t *commands) {
+    if (ui->full_plot) {
+        /* Full mode owns the entire glass, including hidden transport keys. */
+        ui_touch_t *touch = &ui->touch;
+        if (pressed && !touch->pressed) {
+            touch->start_x = x;
+            touch->start_y = y;
+            touch->pressed = true;
+            touch->cancelled = false;
+        }
+        if (!touch->pressed)
+            return (ui_dirty_t){0};
+        const int dx = (int)x - touch->start_x, dy = (int)y - touch->start_y;
+        if (dx < -16 || dx > 16 || dy < -16 || dy > 16)
+            touch->cancelled = true;
+        if (pressed)
+            return (ui_dirty_t){0};
+        touch->pressed = false;
+        if (touch->cancelled)
+            return (ui_dirty_t){0};
+        if ((ui->screen == UI_SCREEN_ARAM || ui->screen == UI_SCREEN_PLAYER) && x >= 74 && x < 524)
+            request_visual(ui, VISUAL_MAP, 0u, !ui->aram_data_mode);
+        else {
+            ui->full_plot = false;
+            if (ui->high_res &&
+                (ui->screen == UI_SCREEN_SPECTRUM || ui->screen == UI_SCREEN_WATERFALL))
+                request_visual(ui, visual_mode(ui->aram_mode_request), 0u, false);
+        }
+        return (ui_dirty_t){true, true, {0, 0, UI_WIDTH, UI_HEIGHT}};
+    }
     const ui_touch_event_t event = ui_touch_update(&ui->touch, ui->screen, x, y, pressed);
     if (event.type == UI_TOUCH_NO_EVENT)
         return (ui_dirty_t){0};
 
+    if (ui->screen == UI_SCREEN_SETTINGS && ui->diagnostics && event.target >= UI_TARGET_SCALE &&
+        event.target <= UI_TARGET_SPECTRUM_SPEED)
+        return (ui_dirty_t){0};
     ui_rect_t old_rect = ui_target_rect(ui->screen, event.target);
     if (event.target == UI_TARGET_ARAM_MAP) {
         /* Routine map updates exclude the border; touch feedback owns it. */
@@ -531,9 +659,10 @@ ui_dirty_t ui_handle_touch(ui_t *ui, uint16_t x, uint16_t y, bool pressed,
     ui->pressed_target = UI_TARGET_NONE;
     const bool screen_changed = activate(ui, event.target, commands);
     if (event.target == UI_TARGET_ARAM_MAP) {
-        const int16_t height = ui->screen == UI_SCREEN_PLAYER ? 310 : 380;
-        return (ui_dirty_t){true, false, {0, 100, 450, height}};
+        return (ui_dirty_t){true, false,
+                            ui->screen == UI_SCREEN_PLAYER ? (ui_rect_t){10, 76, 264, 300}
+                                                           : (ui_rect_t){0, 0, 600, 374}};
     }
     return (ui_dirty_t){true, screen_changed,
-                        screen_changed ? (ui_rect_t){0, 0, 450, 600} : old_rect};
+                        screen_changed ? (ui_rect_t){0, 0, UI_WIDTH, UI_HEIGHT} : old_rect};
 }

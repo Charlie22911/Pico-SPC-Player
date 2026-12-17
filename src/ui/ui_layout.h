@@ -2,6 +2,11 @@
 #define UI_LAYOUT_H
 
 #include <stdint.h>
+#include <stdbool.h>
+
+#define UI_WIDTH 600
+#define UI_HEIGHT 450
+#define UI_ROWS 4u
 
 typedef struct {
     int16_t x;
@@ -52,17 +57,34 @@ typedef enum {
     UI_TARGET_VOICE_CARD_2,
     UI_TARGET_VOICE_CARD_3,
     UI_TARGET_VOICE_CARD_4,
-    UI_TARGET_VOICE_BANK_1_4,
-    UI_TARGET_VOICE_BANK_5_8,
+    UI_TARGET_VOICE_CARD_5,
+    UI_TARGET_VOICE_CARD_6,
+    UI_TARGET_VOICE_CARD_7,
+    UI_TARGET_VOICE_CARD_8,
     UI_TARGET_DSP_MIX,
     UI_TARGET_DSP_REGISTERS,
     UI_TARGET_LIBRARY_ROW_1,
     UI_TARGET_LIBRARY_ROW_2,
     UI_TARGET_LIBRARY_ROW_3,
+    UI_TARGET_LIBRARY_ROW_4,
     UI_TARGET_LIBRARY_BACK,
     UI_TARGET_LIBRARY_PREV,
     UI_TARGET_LIBRARY_NEXT,
     UI_TARGET_VISUALIZER_RATE,
+    UI_TARGET_DIM,
+    UI_TARGET_BRIGHTEN,
+    UI_TARGET_FLIP,
+    UI_TARGET_SCALE,
+    UI_TARGET_PALETTE,
+    UI_TARGET_HIGH_RES,
+    UI_TARGET_BACKDROP,
+    UI_TARGET_WATERFALL_SPEED,
+    UI_TARGET_SPECTRUM_SPEED,
+    UI_TARGET_DIAGNOSTICS,
+    UI_TARGET_FULL,
+    UI_TARGET_HOME_LIBRARY,
+    UI_TARGET_HOME_TRACK,
+    UI_TARGET_HOME_VOICES,
     UI_TARGET_ARAM_MAP,
     UI_TARGET_TRACE_1,
     UI_TARGET_TRACE_2,
@@ -75,10 +97,10 @@ typedef enum {
     UI_TARGET_LIBRARY_JUMP_FIRST,
     UI_TARGET_LIBRARY_JUMP_LAST = UI_TARGET_LIBRARY_JUMP_FIRST + 26,
     UI_TARGET_PLAYLISTS,
-    UI_TARGET_PLAYLIST_DONE,
     UI_TARGET_PLAYLIST_ROW_1,
     UI_TARGET_PLAYLIST_ROW_2,
     UI_TARGET_PLAYLIST_ROW_3,
+    UI_TARGET_PLAYLIST_ROW_4,
     UI_TARGET_PLAYLIST_PREV,
     UI_TARGET_PLAYLIST_NEXT,
     UI_TARGET_PLAYLIST_NEW,
@@ -93,6 +115,7 @@ typedef enum {
     UI_TARGET_PLAYLIST_KEY_LAST = UI_TARGET_PLAYLIST_KEY_FIRST + 27,
 } ui_target_t;
 
+extern const ui_rect_t UI_ARAM_LARGE_MAP;
 extern const ui_rect_t UI_RECT_VIEW;
 extern const ui_rect_t UI_RECT_HEADER_BUTTON;
 extern const ui_rect_t UI_RECT_VOLUME;
@@ -101,6 +124,7 @@ extern const ui_rect_t UI_RECT_RESTART;
 extern const ui_rect_t UI_RECT_PLAYER_ARAM_MAP;
 extern const ui_rect_t UI_RECT_PLAYER_ARAM_DATA_SCALE;
 
+void ui_landscape_touch(uint16_t *x, uint16_t *y, bool flipped);
 ui_target_t ui_hit_test(ui_screen_t screen, uint16_t x, uint16_t y);
 ui_rect_t ui_target_rect(ui_screen_t screen, ui_target_t target);
 ui_rect_t ui_align_blit_rect(ui_rect_t rect, uint16_t canvas_width, uint16_t canvas_height);

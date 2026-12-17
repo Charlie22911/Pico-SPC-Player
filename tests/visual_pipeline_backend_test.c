@@ -38,6 +38,10 @@ int main(void) {
     static pcm_queue_t queue;
     visual_pipeline_init(&pipeline, 60u);
     pcm_queue_init(&queue);
+    const uint32_t frames[PCM_BLOCK_FRAMES] = {0};
+    const pcm_block_info_t info = {0};
+    for (unsigned i = 0; i < 6u; ++i)
+        assert(pcm_queue_write_block(&queue, frames, &info));
     visual_pipeline_bind_backend(&pipeline, backend);
     visual_pipeline_service(&pipeline, &player, &queue, false);
     aram_activity_snapshot_t held = {0};

@@ -34,6 +34,8 @@ typedef struct {
     const char *message;
     uint32_t revision;
     uint16_t count;
+    uint32_t content_revision;
+    uint8_t progress;
     uint16_t saved_count;
     uint16_t capacity;
     uint16_t cursor;

@@ -10,8 +10,7 @@
 #define STORAGE_LOAD_CHUNK_BYTES 1024u
 
 _Static_assert(SPC_LFN_CAPACITY == FF_MAX_LFN + 1u, "catalog names must match FatFs LFN capacity");
-_Static_assert(FF_USE_LFN == 3 && !FF_FS_REENTRANT && FF_VOLUMES == 1 &&
-                   !FF_USE_MKFS,
+_Static_assert(FF_USE_LFN == 3 && !FF_FS_REENTRANT && FF_VOLUMES == 1 && !FF_USE_MKFS,
                "The FatFs workspace serves one volume on Core 1");
 
 /* FatFs requests its UTF-16 name buffer and exFAT entry block together. */
@@ -33,8 +32,8 @@ typedef struct {
 typedef struct {
     storage_buffers_t buffers;
     spc_folder_entry_t folders[SPC_FOLDER_CAPACITY];
-    spc_track_entry_t tracks[SPC_TRACK_CAPACITY];
     playlist_track_t playlist[PLAYLIST_SRAM_TRACK_LIMIT];
+    spc_track_entry_t tracks[];
 } storage_sram_t;
 
 /* Core 1 owns these buffers after startup. The SPC load mailbox stays in SRAM. */
@@ -128,17 +127,18 @@ static void finish_root_scan(storage_t *storage) {
         storage->catalog->folder_count == 0u ? STORAGE_STATE_EMPTY : STORAGE_STATE_READY;
     storage->error = storage->catalog->folder_overflow      ? "FOLDER LIMIT REACHED"
                      : storage->catalog->folder_count == 0u ? "NO GAME FOLDERS"
-                                                           : NULL;
+                                                            : NULL;
 }
 
 static void finish_folder_scan(storage_t *storage) {
     storage_job_close(&storage->job);
     spc_library_sort_tracks(storage->catalog);
     storage->job.state = STORAGE_JOB_IDLE;
-    storage->state = storage->catalog->track_count == 0u ? STORAGE_STATE_EMPTY : STORAGE_STATE_READY;
+    storage->state =
+        storage->catalog->track_count == 0u ? STORAGE_STATE_EMPTY : STORAGE_STATE_READY;
     storage->error = storage->catalog->track_overflow      ? "TRACK LIMIT REACHED"
                      : storage->catalog->track_count == 0u ? "NO SPC FILES"
-                                                          : NULL;
+                                                           : NULL;
 }
 
 void storage_init(storage_t *storage, size_t psram_capacity) {
@@ -150,18 +150,27 @@ void storage_init(storage_t *storage, size_t psram_capacity) {
     storage->state = STORAGE_STATE_BOOTING;
 
     const bool use_psram = psram_capacity >= sizeof(storage_psram_t);
-    const size_t bytes = use_psram ? sizeof(storage_psram_t) : sizeof(storage_sram_t);
+    uint16_t track_capacity = SPC_TRACK_CAPACITY;
+    size_t bytes = use_psram ? sizeof(storage_psram_t)
+                            : sizeof(storage_sram_t) + track_capacity * sizeof(spc_track_entry_t);
     /* Reserve the start of validated PSRAM for the filesystem and catalog. */
     void *memory = use_psram ? BOARD_PSRAM_BASE : malloc(bytes);
+    if (!use_psram && memory == NULL) {
+        /* Allow the catalog to fit when more SRAM is occupied by hot code. */
+        track_capacity = SPC_TRACK_CAPACITY / 2u;
+        bytes = sizeof(storage_sram_t) + track_capacity * sizeof(spc_track_entry_t);
+        memory = malloc(bytes);
+    }
     if (memory == NULL) {
         playlist_init(NULL, 0u);
         printf("STORAGE workspace allocation failed (%u bytes)\n", (unsigned)bytes);
         return;
     }
-    printf("STORAGE workspace=%s size=%u bytes\n", use_psram ? "PSRAM" : "SRAM",
-           (unsigned)bytes);
+    printf("STORAGE workspace=%s size=%u bytes\n", use_psram ? "PSRAM" : "SRAM", (unsigned)bytes);
     if (use_psram) {
         storage_psram_t *workspace = memory;
+        storage->visual_workspace = (uint8_t *)memory + bytes;
+        storage->visual_capacity = psram_capacity - bytes;
         storage_buffers = &workspace->buffers;
         spc_library_init(&storage_buffers->catalog, workspace->folders, SPC_PSRAM_FOLDER_CAPACITY,
                          workspace->tracks, SPC_PSRAM_TRACK_CAPACITY);
@@ -170,7 +179,7 @@ void storage_init(storage_t *storage, size_t psram_capacity) {
         storage_sram_t *workspace = memory;
         storage_buffers = &workspace->buffers;
         spc_library_init(&storage_buffers->catalog, workspace->folders, SPC_FOLDER_CAPACITY,
-                         workspace->tracks, SPC_TRACK_CAPACITY);
+                         workspace->tracks, track_capacity);
         playlist_init(workspace->playlist, PLAYLIST_SRAM_TRACK_LIMIT);
     }
     memset(&storage_buffers->filesystem, 0, sizeof(storage_buffers->filesystem));
@@ -281,7 +290,9 @@ bool storage_request_restart(storage_t *storage) {
 
 bool storage_request_visible_titles(storage_t *storage, uint32_t page_revision,
                                     const spc_track_ref_t *tracks, uint8_t count) {
-    if (storage == NULL || tracks == NULL || count == 0u || count > 3u || !storage->mounted)
+    if (storage == NULL || tracks == NULL || count == 0u ||
+        count > sizeof(storage->visible_requests) / sizeof(storage->visible_requests[0]) ||
+        !storage->mounted)
         return false;
     for (uint8_t i = 0u; i < count; ++i) {
         if (!spc_library_track_ref_valid(storage->catalog, tracks[i]))
@@ -508,7 +519,8 @@ void storage_poll(storage_t *storage) {
                       sd_card_ready() ? "SPC OPEN ERROR" : "CARD UNAVAILABLE", result);
             if (storage->request_is_playlist)
                 playlist_report(result == FR_NO_FILE || result == FR_NO_PATH
-                                    ? "MISSING TRACK" : "COULD NOT OPEN TRACK");
+                                    ? "MISSING TRACK"
+                                    : "COULD NOT OPEN TRACK");
             break;
         }
         storage->job.file_open = true;

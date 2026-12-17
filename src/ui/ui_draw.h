@@ -42,6 +42,9 @@ void ui_draw_fill(ui_canvas_t *canvas, ui_rect_t rect, uint8_t color);
 void ui_draw_outline(ui_canvas_t *canvas, ui_rect_t rect, uint8_t color, uint16_t thickness);
 void ui_draw_text(ui_canvas_t *canvas, int16_t x, int16_t y, const char *text, uint8_t scale,
                   uint8_t color);
+uint16_t ui_text_width(const char *text, uint8_t scale);
+void ui_draw_centered(ui_canvas_t *canvas, ui_rect_t bounds, const char *text, uint8_t scale,
+                      uint8_t color);
 void ui_draw_text_clipped(ui_canvas_t *canvas, ui_rect_t bounds, const char *text, uint8_t scale,
                           uint8_t color);
 void ui_draw_button(ui_canvas_t *canvas, ui_rect_t rect, const char *label, bool selected,

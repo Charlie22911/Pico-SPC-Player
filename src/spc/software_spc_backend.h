@@ -35,6 +35,7 @@ const char *software_spc_render(software_spc_backend_t *backend, int16_t *sample
 uint64_t software_spc_generated_frames(const software_spc_backend_t *backend);
 /* Reuses an 8 KiB read bank for either 4096 voice masks (filter zero)
  * or one bit per address for the voice selected by a one-hot filter. */
+void software_spc_audition(software_spc_backend_t *backend, uint8_t mask);
 void software_spc_set_voice_trace(software_spc_backend_t *backend, uint8_t *trace, uint8_t filter);
 void software_spc_set_aram_visualizer(software_spc_backend_t *backend, uint8_t *read_bitmap,
                                       uint8_t *write_bitmap, uint8_t *execute_bitmap);

@@ -9,8 +9,8 @@
 #include "ui_layout.h"
 
 void ui_voices_draw_summary(ui_canvas_t *canvas, const spc_snapshot_t *snapshot, bool valid);
-void ui_voices_draw_bank(ui_canvas_t *canvas, const spc_snapshot_t *snapshot, bool valid,
-                         uint8_t bank, ui_target_t pressed_target);
+void ui_voices_draw_all(ui_canvas_t *canvas, const spc_snapshot_t *snapshot, bool valid,
+                        ui_target_t pressed_target);
 void ui_voices_draw_detail(ui_canvas_t *canvas, const spc_snapshot_t *snapshot, bool valid,
                            uint8_t voice);
 

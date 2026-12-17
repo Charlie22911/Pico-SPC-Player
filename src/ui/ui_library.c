@@ -7,7 +7,7 @@
 #include "ui_marquee.h"
 #include "ui_font.h"
 
-#define LIBRARY_ROWS 3u
+#define LIBRARY_ROWS UI_ROWS
 
 static uint16_t visible_count(const ui_library_model_t *model, const ui_library_t *library) {
     if (model == NULL || model->catalog == NULL)
@@ -124,14 +124,14 @@ bool ui_library_update_offsets(ui_library_t *library, const ui_library_model_t *
 }
 
 static void draw_folder_row(ui_canvas_t *canvas, uint8_t row, const char *label, bool pressed) {
-    char shown[23];
+    char shown[34];
     size_t length = 0u;
     while (length + 1u < sizeof(shown) && *label != '\0')
         shown[length++] = ui_font_next(&label);
     shown[length] = '\0';
-    ui_draw_button(canvas,
-                   ui_target_rect(UI_SCREEN_LIBRARY, (ui_target_t)(UI_TARGET_LIBRARY_ROW_1 + row)),
-                   shown, false, pressed);
+    const ui_rect_t b =
+        ui_target_rect(UI_SCREEN_LIBRARY, (ui_target_t)(UI_TARGET_LIBRARY_ROW_1 + row));
+    ui_draw_button_scaled(canvas, b, shown, false, pressed, 2u);
 }
 
 static void draw_track_row(ui_canvas_t *canvas, const ui_library_model_t *model,
@@ -149,7 +149,8 @@ static void draw_track_row(ui_canvas_t *canvas, const ui_library_model_t *model,
         library->selected_folder < model->catalog->folder_count &&
         strcmp(model->current_folder, model->catalog->folders[library->selected_folder].name) == 0;
     ui_draw_fill(canvas, rect, pressed ? UI_COLOR_ACCENT : UI_COLOR_PANEL);
-    ui_draw_outline(canvas, rect, selected ? UI_COLOR_ACCENT : UI_COLOR_BORDER, 2u);
+    if (selected)
+        ui_draw_fill(canvas, (ui_rect_t){rect.x, rect.y, 5, rect.height}, UI_COLOR_ACCENT);
     const uint8_t color = pressed ? UI_COLOR_BACKGROUND : UI_COLOR_TEXT;
     const uint16_t width = ui_text_width(label, 3u);
     const ui_rect_t viewport = {(int16_t)(rect.x + 10), (int16_t)(rect.y + (rect.height - 21) / 2),
@@ -164,8 +165,7 @@ static void draw_track_row(ui_canvas_t *canvas, const ui_library_model_t *model,
 
 void ui_library_draw(ui_canvas_t *canvas, const ui_library_model_t *model,
                      const ui_library_t *library, ui_target_t pressed_target) {
-    ui_draw_text(canvas, 12, 108, library->tracks_visible ? "TRACKS" : "LIBRARY", 3u,
-                 UI_COLOR_TEXT);
+    ui_draw_text(canvas, 12, 12, library->tracks_visible ? "TRACKS" : "LIBRARY", 3u, UI_COLOR_TEXT);
     if (model->show_embedded) {
         ui_draw_button(canvas, ui_target_rect(UI_SCREEN_LIBRARY, UI_TARGET_LIBRARY_ROW_1),
                        "EMBEDDED SPC", model->has_current_track,
@@ -180,14 +180,14 @@ void ui_library_draw(ui_canvas_t *canvas, const ui_library_model_t *model,
         char pages[25];
         snprintf(pages, sizeof(pages), "PAGE %u/%u", (unsigned)library->page + 1u,
                  (unsigned)(count + LIBRARY_ROWS - 1u) / LIBRARY_ROWS);
-        ui_draw_text(canvas, 168, 118, pages, 1u, UI_COLOR_SECONDARY);
+        ui_draw_text(canvas, 12, 46, pages, 2u, UI_COLOR_SECONDARY);
     }
     if (count == 0u) {
         const char *message = model->state == UI_LIBRARY_LOADING ? "SCANNING..."
                               : model->error == NULL
                                   ? (library->tracks_visible ? "NO SPC FILES" : "NO GAME FOLDERS")
                                   : model->error;
-        ui_draw_text_clipped(canvas, (ui_rect_t){12, 178, 426, 24}, message, 3u,
+        ui_draw_text_clipped(canvas, (ui_rect_t){12, 178, 410, 24}, message, 3u,
                              model->state == UI_LIBRARY_LOADING ? UI_COLOR_ACCENT : UI_COLOR_ERROR);
         ui_draw_text(canvas, 12, 224, "EXPECTED /GAME/TRACK.SPC", 2u, UI_COLOR_SECONDARY);
     } else {
@@ -204,11 +204,11 @@ void ui_library_draw(ui_canvas_t *canvas, const ui_library_model_t *model,
         }
     }
     if (library->tracks_visible) {
-        ui_draw_button(canvas, ui_target_rect(UI_SCREEN_LIBRARY, UI_TARGET_LIBRARY_BACK), "BACK",
+        ui_draw_button(canvas, ui_target_rect(UI_SCREEN_LIBRARY, UI_TARGET_LIBRARY_BACK), "GAMES",
                        false, pressed_target == UI_TARGET_LIBRARY_BACK);
     } else if (count != 0u && model->state != UI_LIBRARY_LOADING) {
-        ui_draw_button(canvas, ui_target_rect(UI_SCREEN_LIBRARY, UI_TARGET_LIBRARY_BACK),
-                       "A-Z", false, pressed_target == UI_TARGET_LIBRARY_BACK);
+        ui_draw_button(canvas, ui_target_rect(UI_SCREEN_LIBRARY, UI_TARGET_LIBRARY_BACK), "A-Z",
+                       false, pressed_target == UI_TARGET_LIBRARY_BACK);
     }
     if (library->page != 0u) {
         ui_draw_button(canvas, ui_target_rect(UI_SCREEN_LIBRARY, UI_TARGET_LIBRARY_PREV), "PREV",
@@ -219,9 +219,9 @@ void ui_library_draw(ui_canvas_t *canvas, const ui_library_model_t *model,
                        false, pressed_target == UI_TARGET_LIBRARY_NEXT);
     }
     if (model->state == UI_LIBRARY_LOADING) {
-        ui_draw_text(canvas, 306, 116, "LOADING", 2u, UI_COLOR_ACCENT);
+        ui_draw_text(canvas, 12, 46, "LOADING", 2u, UI_COLOR_ACCENT);
     } else if (model->error != NULL) {
-        ui_draw_text_clipped(canvas, (ui_rect_t){246, 116, 192, 16}, model->error, 2u,
+        ui_draw_text_clipped(canvas, (ui_rect_t){12, 46, 466, 16}, model->error, 2u,
                              UI_COLOR_ERROR);
     }
 }
@@ -233,7 +233,7 @@ static char jump_initial(ui_target_t target) {
 
 void ui_library_draw_jump(ui_canvas_t *canvas, const ui_library_model_t *model,
                           ui_target_t pressed_target) {
-    ui_draw_text(canvas, 12, 108, "JUMP TO GAME", 3u, UI_COLOR_TEXT);
+    ui_draw_text(canvas, 12, 12, "JUMP TO GAME", 3u, UI_COLOR_TEXT);
     for (unsigned i = 0u; i <= 26u; ++i) {
         const ui_target_t target = (ui_target_t)(UI_TARGET_LIBRARY_JUMP_FIRST + i);
         const char label[] = {jump_initial(target), '\0'};
@@ -242,7 +242,7 @@ void ui_library_draw_jump(ui_canvas_t *canvas, const ui_library_model_t *model,
             spc_library_find_initial(model->catalog, label[0]) < model->catalog->folder_count) {
             ui_draw_button(canvas, rect, label, false, pressed_target == target);
         } else {
-            ui_draw_text(canvas, (int16_t)(rect.x + 25), (int16_t)(rect.y + 19), label, 3u,
+            ui_draw_text(canvas, (int16_t)(rect.x + 31), (int16_t)(rect.y + 22), label, 3u,
                          UI_COLOR_INACTIVE);
         }
     }
@@ -292,7 +292,7 @@ ui_library_action_t ui_library_activate(ui_library_t *library, const ui_library_
         }
         return action;
     }
-    if (target < UI_TARGET_LIBRARY_ROW_1 || target > UI_TARGET_LIBRARY_ROW_3 ||
+    if (target < UI_TARGET_LIBRARY_ROW_1 || target > UI_TARGET_LIBRARY_ROW_4 ||
         model->state == UI_LIBRARY_LOADING)
         return action;
     const uint16_t row = (uint16_t)(target - UI_TARGET_LIBRARY_ROW_1);

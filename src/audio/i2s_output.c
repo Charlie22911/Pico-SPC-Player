@@ -37,12 +37,30 @@ static uint32_t dropped_snapshots;
 static uint32_t min_buffered_frames;
 static uint8_t expected_dma_block;
 static _Atomic uint32_t producer_max_render_us;
+static _Atomic bool fast_status;
+#if PICO_SPC_USB_TIMING
+static _Atomic uint32_t current_screen;
+static uint32_t underrun_screen, underrun_generation, underrun_position_ms;
+
+void i2s_output_set_screen(uint32_t screen) {
+    atomic_store_explicit(&current_screen, screen, memory_order_relaxed);
+}
+#endif
+
+void i2s_output_fast_status(bool enabled) {
+    atomic_store_explicit(&fast_status, enabled, memory_order_relaxed);
+}
 
 static void publish_status_snapshot(void) {
     const audio_status_snapshot_t snapshot = {
         .completed_frames = completed_frames,
         .silence_frames = silence_frames,
         .underrun_blocks = underrun_blocks,
+#if PICO_SPC_USB_TIMING
+        .underrun_screen = underrun_screen,
+        .underrun_generation = underrun_generation,
+        .underrun_position_ms = underrun_position_ms,
+#endif
         .late_dma_blocks = late_dma_blocks,
         .dropped_snapshots = dropped_snapshots,
         .min_buffered_frames = min_buffered_frames == UINT32_MAX ? 0u : min_buffered_frames,
@@ -73,6 +91,12 @@ static bool audio_fill_block(uint block) {
         memset(audio_input, 0, sizeof(audio_input));
         silence_frames += PCM_BLOCK_FRAMES;
         ++underrun_blocks;
+#if PICO_SPC_USB_TIMING
+        /* Retain the last failure across screen changes and USB reconnects. */
+        underrun_screen = atomic_load_explicit(&current_screen, memory_order_relaxed);
+        underrun_generation = last_filled_info.generation;
+        underrun_position_ms = (uint32_t)(last_filled_info.track_frame_end / (PCM_SAMPLE_RATE / 1000u));
+#endif
         underrun = true;
         info = last_filled_info;
         info.peak_left = 0u;
@@ -125,7 +149,8 @@ static void __isr audio_dma_handler(void) {
     }
 
     const uint32_t completed_blocks = completed_frames / PCM_BLOCK_FRAMES;
-    if (urgent_snapshot || completed_blocks % AUDIO_STATUS_INTERVAL_BLOCKS == 0u) {
+    if (urgent_snapshot || completed_blocks % AUDIO_STATUS_INTERVAL_BLOCKS == 0u ||
+        (completed_blocks % 2u == 0u && atomic_load_explicit(&fast_status, memory_order_relaxed))) {
         publish_status_snapshot();
     }
 }

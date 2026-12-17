@@ -10,7 +10,7 @@ are retained in `third_party/snes_spc/`; a copy of the license is in
 `LICENSES/LGPL-2.1.txt`.
 
 Local changes add copy-only DSP/voice snapshots, optional ARAM activity, per-voice BRR read
-tracing and Data heatmap hooks, plus optional SRAM placement of the DSP loop and SPC interpreter
+tracing and Data heatmap hooks, plus optional SRAM placement of hot emulator code and DSP lookup tables
 in Pico firmware.
 The modifications do not expose live emulator storage. Binary redistributors must
 retain the applicable notices and satisfy the LGPL source and relinking requirements.

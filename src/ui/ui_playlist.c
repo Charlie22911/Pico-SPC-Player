@@ -6,7 +6,7 @@
 #include "ui.h"
 #include "ui_marquee.h"
 
-#define ROWS 3u
+#define ROWS UI_ROWS
 
 static const char letters[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 static const char symbols[] = "1234567890-_.!()+&'@#%=$,:;";
@@ -38,20 +38,21 @@ static void message(const ui_t *ui, ui_canvas_t *canvas, const char *fallback) {
     if (text == NULL)
         text = fallback;
     if (text != NULL)
-        ui_draw_text_clipped(canvas, (ui_rect_t){12, 124, 426, 16}, text, 2u, UI_COLOR_ACCENT);
+        ui_draw_text_clipped(canvas, (ui_rect_t){12, 46, 466, 16}, text, 2u, UI_COLOR_ACCENT);
 }
 
-static void row_button(const ui_t *ui, ui_canvas_t *canvas, unsigned row,
-                       const char *name, bool selected) {
+static void row_button(const ui_t *ui, ui_canvas_t *canvas, unsigned row, const char *name,
+                       bool selected) {
     const ui_target_t target = (ui_target_t)(UI_TARGET_PLAYLIST_ROW_1 + row);
     const ui_rect_t rect = ui_target_rect(ui->screen, target);
     const bool pressed = target == ui->pressed_target;
     ui_draw_fill(canvas, rect, pressed ? UI_COLOR_ACCENT : UI_COLOR_PANEL);
-    ui_draw_outline(canvas, rect, selected ? UI_COLOR_ACCENT : UI_COLOR_BORDER, 3u);
-    const ui_rect_t text = {(int16_t)(rect.x + 12), (int16_t)(rect.y + 23),
+    if (selected)
+        ui_draw_fill(canvas, (ui_rect_t){rect.x, rect.y, 5, rect.height}, UI_COLOR_ACCENT);
+    const ui_rect_t text = {(int16_t)(rect.x + 12), (int16_t)(rect.y + 26),
                             (int16_t)(rect.width - 24), 14};
-    const int16_t offset = ui->screen == UI_SCREEN_PLAYLIST_TRACKS ?
-        ui->playlists.label_offset[row] : 0;
+    const int16_t offset =
+        ui->screen == UI_SCREEN_PLAYLIST_TRACKS ? ui->playlists.label_offset[row] : 0;
     ui_draw_text_marquee(canvas, text, name, 2u, pressed ? UI_COLOR_BACKGROUND : UI_COLOR_TEXT,
                          offset);
 }
@@ -59,7 +60,7 @@ static void row_button(const ui_t *ui, ui_canvas_t *canvas, unsigned row,
 static const char *track_label(const ui_playlist_t *state, const playlist_view_t *view,
                                unsigned row, unsigned item, char *missing, size_t bytes) {
     const char *name = strrchr(view->tracks[item].path, '/') + 1;
-    if (state->label_revision == view->revision && state->label_page == state->page &&
+    if (state->label_revision == view->content_revision && state->label_page == state->page &&
         row < state->label_count) {
         if (state->label_types[row] == PLAYLIST_LABEL_TITLE)
             return state->labels[row];
@@ -84,10 +85,10 @@ bool ui_playlist_animate(ui_t *ui, uint32_t now) {
             break;
         char missing[SPC_LFN_CAPACITY + 9u];
         const char *name = track_label(state, view, row, index, missing, sizeof(missing));
-        const ui_rect_t rect = ui_target_rect(ui->screen, (ui_target_t)(UI_TARGET_PLAYLIST_ROW_1 + row));
-        const int16_t offset = ui_marquee_offset(ui_text_width(name, 2u),
-                                                (uint16_t)(rect.width - 24),
-                                                now - state->label_epoch[row]);
+        const ui_rect_t rect =
+            ui_target_rect(ui->screen, (ui_target_t)(UI_TARGET_PLAYLIST_ROW_1 + row));
+        const int16_t offset = ui_marquee_offset(
+            ui_text_width(name, 2u), (uint16_t)(rect.width - 24), now - state->label_epoch[row]);
         changed |= offset != state->label_offset[row];
         state->label_offset[row] = offset;
     }
@@ -102,16 +103,17 @@ static void draw_selection(const ui_t *ui, ui_canvas_t *canvas) {
 
     const spc_library_catalog_t *catalog = ui->model.library.catalog;
     if (!ui->library.tracks_visible || catalog == NULL ||
-        catalog->open_folder >= catalog->folder_count || ui->model.library.state == UI_LIBRARY_LOADING)
+        catalog->open_folder >= catalog->folder_count ||
+        ui->model.library.state == UI_LIBRARY_LOADING)
         return;
     for (uint16_t row = 0u; row < ROWS; ++row) {
         const unsigned index = ui->library.page * ROWS + row;
         if (index >= catalog->track_count)
             break;
         char path[SPC_PATH_CAPACITY];
-        const int length = snprintf(path, sizeof(path), "%s/%s/%s", ui->model.library_root,
-                                    catalog->folders[catalog->open_folder].name,
-                                    catalog->tracks[index].filename);
+        const int length =
+            snprintf(path, sizeof(path), "%s/%s/%s", ui->model.library_root,
+                     catalog->folders[catalog->open_folder].name, catalog->tracks[index].filename);
         if (length <= 0 || (size_t)length >= sizeof(path))
             continue;
         bool selected = false;
@@ -130,12 +132,21 @@ void ui_playlist_draw(const ui_t *ui, ui_canvas_t *canvas) {
     const ui_playlist_t *state = &ui->playlists;
     if (view == NULL)
         return;
+    if (view->state != PLAYLIST_IDLE &&
+        (ui->screen >= UI_SCREEN_PLAYLISTS || (ui->screen == UI_SCREEN_LIBRARY && state->adding))) {
+        ui_draw_centered(canvas, (ui_rect_t){12, 128, 576, 56},
+                         view->message ? view->message : "PLEASE WAIT", 3, UI_COLOR_TEXT);
+        ui_draw_fill(canvas, (ui_rect_t){60, 210, 480, 16}, UI_COLOR_INACTIVE);
+        ui_draw_fill(canvas, (ui_rect_t){60, 210, (int16_t)(480u * view->progress / 100u), 16},
+                     UI_COLOR_ACCENT);
+        return;
+    }
     if (ui->screen == UI_SCREEN_LIBRARY) {
         if (state->adding) {
             draw_selection(ui, canvas);
-            if (view->message != NULL)
-                ui_draw_text_clipped(canvas, (ui_rect_t){12, 127, 276, 14},
-                                     view->message, 1u, UI_COLOR_ACCENT);
+            if (view->message != NULL && ui->model.library.error == NULL)
+                ui_draw_text_clipped(canvas, (ui_rect_t){192, 46, 288, 16}, view->message, 2u,
+                                     UI_COLOR_ACCENT);
         } else if (ui->model.playlists_available) {
             button(ui, canvas, UI_TARGET_PLAYLISTS, "PLAYLISTS", 2u, false);
         }
@@ -143,14 +154,16 @@ void ui_playlist_draw(const ui_t *ui, ui_canvas_t *canvas) {
     }
     if (ui->screen == UI_SCREEN_TRACK && ui->model.playlists_available &&
         ui->model.current_sd_path != NULL) {
-        button(ui, canvas, UI_TARGET_PLAYLISTS, "ADD TO PLAYLIST", 3u, false);
+        button(ui, canvas, UI_TARGET_PLAYLISTS, "ADD TO LIST", 2u, false);
         return;
     }
     if (ui->screen == UI_SCREEN_PLAYLIST_NAME) {
-        ui_draw_text(canvas, 12, 104, state->rename ? "RENAME PLAYLIST" : "NEW PLAYLIST", 2u,
+        ui_draw_text(canvas, 12, 12, state->rename ? "RENAME PLAYLIST" : "NEW PLAYLIST", 2u,
                      UI_COLOR_TEXT);
-        message(ui, canvas, NULL);
-        ui_draw_text(canvas, 12, 146, state->name, 2u, UI_COLOR_ACCENT);
+        ui_draw_text(canvas, 12, 46, state->name, 2u, UI_COLOR_ACCENT);
+        if (view->message != NULL)
+            ui_draw_text_clipped(canvas, (ui_rect_t){212, 12, 266, 16}, view->message, 2,
+                                 UI_COLOR_SECONDARY);
         for (unsigned key = 0u; key < 28u; ++key) {
             char label[2] = {'\0', '\0'};
             const char *text = label;
@@ -173,13 +186,13 @@ void ui_playlist_draw(const ui_t *ui, ui_canvas_t *canvas) {
     const bool index = ui->screen == UI_SCREEN_PLAYLISTS;
     const bool busy = view->state != PLAYLIST_IDLE;
     const char *heading = index ? (state->choosing_for_current ? "ADD TO PLAYLIST" : "PLAYLISTS")
-                               : (view->opened ? view->index[view->id - 1u].name : "PLAYLIST");
-    ui_draw_text_clipped(canvas, (ui_rect_t){12, 102, 426, 20}, heading, 2u, UI_COLOR_TEXT);
+                                : (view->opened ? view->index[view->id - 1u].name : "PLAYLIST");
+    ui_draw_text_clipped(canvas, (ui_rect_t){12, 12, 306, 20}, heading, 2u, UI_COLOR_TEXT);
     if (state->remove_mode && !busy)
-        ui_draw_text(canvas, 12, 124, "TAP A SONG TO REMOVE", 2u, UI_COLOR_ACCENT);
+        ui_draw_text(canvas, 12, 46, "TAP A SONG TO REMOVE", 2u, UI_COLOR_ACCENT);
     else
-        message(ui, canvas, !index && view->saved_count == 0u && view->opened ?
-                             "EMPTY PLAYLIST" : NULL);
+        message(ui, canvas,
+                !index && view->saved_count == 0u && view->opened ? "EMPTY PLAYLIST" : NULL);
     if (busy)
         return;
     const uint16_t count = index ? list_count(view) : view->saved_count;
@@ -200,7 +213,7 @@ void ui_playlist_draw(const ui_t *ui, ui_canvas_t *canvas) {
     if ((unsigned)first + ROWS < count)
         button(ui, canvas, UI_TARGET_PLAYLIST_NEXT, "NEXT", 2u, false);
     if (index && view->indexed) {
-        button(ui, canvas, UI_TARGET_PLAYLIST_NEW, "NEW PLAYLIST", 3u, false);
+        button(ui, canvas, UI_TARGET_PLAYLIST_NEW, "NEW LIST", 2u, false);
     } else if (!index && view->opened) {
         if (count != 0u) {
             button(ui, canvas, UI_TARGET_PLAYLIST_PREVIOUS_SONG, "|<", 2u, false);
@@ -208,8 +221,8 @@ void ui_playlist_draw(const ui_t *ui, ui_canvas_t *canvas) {
         }
         button(ui, canvas, UI_TARGET_PLAYLIST_ADD, "ADD SONGS", 2u, false);
         button(ui, canvas, UI_TARGET_PLAYLIST_RENAME, "RENAME", 2u, false);
-        button(ui, canvas, UI_TARGET_PLAYLIST_REMOVE, state->remove_mode ? "CANCEL" : "REMOVE",
-               2u, state->remove_mode);
+        button(ui, canvas, UI_TARGET_PLAYLIST_REMOVE, state->remove_mode ? "CANCEL" : "REMOVE", 2u,
+               state->remove_mode);
     }
 }
 
@@ -324,7 +337,7 @@ bool ui_playlist_activate(ui_t *ui, ui_target_t target) {
             return false;
         return true;
     }
-    if (target >= UI_TARGET_PLAYLIST_ROW_1 && target <= UI_TARGET_PLAYLIST_ROW_3) {
+    if (target >= UI_TARGET_PLAYLIST_ROW_1 && target <= UI_TARGET_PLAYLIST_ROW_4) {
         const uint16_t row = (uint16_t)(state->page * ROWS + target - UI_TARGET_PLAYLIST_ROW_1);
         if (row >= count)
             return false;
@@ -369,7 +382,9 @@ bool ui_playlist_refresh(ui_t *ui) {
     if (view == NULL || state->revision == view->revision)
         return false;
     state->revision = view->revision;
-    if (view->state != PLAYLIST_IDLE)
+    /* Playback can update the cursor while a request waits for the card.
+     * Only a dispatched request can have completed. */
+    if (view->state != PLAYLIST_IDLE || state->request.command != UI_PLAYLIST_NONE)
         return true;
     if (state->awaiting_open) {
         state->awaiting_open = false;
@@ -382,8 +397,9 @@ bool ui_playlist_refresh(ui_t *ui) {
     }
     if (state->awaiting_save) {
         state->awaiting_save = false;
-        if (view->opened && (state->adding ? view->count == view->saved_count :
-                            view->message != NULL && strcmp(view->message, "SAVED") == 0)) {
+        if (view->opened &&
+            (state->adding ? view->count == view->saved_count
+                           : view->message != NULL && strcmp(view->message, "SAVED") == 0)) {
             state->adding = false;
             state->page = 0u;
             ui->screen = UI_SCREEN_PLAYLIST_TRACKS;

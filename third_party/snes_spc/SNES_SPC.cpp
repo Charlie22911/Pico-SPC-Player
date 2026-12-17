@@ -47,7 +47,7 @@ Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA */
 	#define TIMER_MUL( t, n ) ((n) * t->prescaler)
 #endif
 
-SNES_SPC::Timer* SNES_SPC::run_timer_( Timer* t, rel_time_t time )
+SPC_HOT_CODE SNES_SPC::Timer* SNES_SPC::run_timer_( Timer* t, rel_time_t time )
 {
 	int elapsed = TIMER_DIV( t, time - t->next_time ) + 1;
 	t->next_time += TIMER_MUL( t, elapsed );
@@ -138,7 +138,7 @@ void SNES_SPC::enable_rom( int enable )
 		}
 #endif
 
-int SNES_SPC::dsp_read( rel_time_t time )
+SPC_HOT_CODE int SNES_SPC::dsp_read( rel_time_t time )
 {
 	RUN_DSP( time, reg_times [REGS [r_dspaddr] & 0x7F] );
 	
@@ -283,7 +283,7 @@ static unsigned char const glitch_probs [3] [256] =
 // If write isn't preceded by read, data has this added to it
 int const no_read_before_write = 0x2000;
 
-void SNES_SPC::cpu_write_smp_reg_( int data, rel_time_t time, int addr )
+SPC_HOT_CODE void SNES_SPC::cpu_write_smp_reg_( int data, rel_time_t time, int addr )
 {
 	switch ( addr )
 	{
@@ -384,7 +384,7 @@ void SNES_SPC::cpu_write_smp_reg_( int data, rel_time_t time, int addr )
 	}
 }
 
-void SNES_SPC::cpu_write_smp_reg( int data, rel_time_t time, int addr )
+SPC_HOT_CODE void SNES_SPC::cpu_write_smp_reg( int data, rel_time_t time, int addr )
 {
 	if ( addr == r_dspdata ) // 99%
 		dsp_write( data, time );
@@ -392,7 +392,7 @@ void SNES_SPC::cpu_write_smp_reg( int data, rel_time_t time, int addr )
 		cpu_write_smp_reg_( data, time, addr );
 }
 
-void SNES_SPC::cpu_write_high( int data, int i, rel_time_t time )
+SPC_HOT_CODE void SNES_SPC::cpu_write_high( int data, int i, rel_time_t time )
 {
 	if ( i < rom_size )
 	{
@@ -410,7 +410,7 @@ void SNES_SPC::cpu_write_high( int data, int i, rel_time_t time )
 
 int const bits_in_int = CHAR_BIT * sizeof (int);
 
-void SNES_SPC::cpu_write( int data, int addr, rel_time_t time )
+SPC_HOT_CODE void SNES_SPC::cpu_write( int data, int addr, rel_time_t time )
 {
 	MEM_ACCESS( time, addr )
 	#if SPC_ENABLE_ARAM_VISUALIZER
@@ -467,7 +467,7 @@ inline int SNES_SPC::cpu_read_smp_reg( int reg, rel_time_t time )
 	return result;
 }
 
-int SNES_SPC::cpu_read( int addr, rel_time_t time )
+SPC_HOT_CODE int SNES_SPC::cpu_read( int addr, rel_time_t time )
 {
 	MEM_ACCESS( time, addr )
 	#if SPC_ENABLE_ARAM_VISUALIZER

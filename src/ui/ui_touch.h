@@ -14,6 +14,7 @@ typedef enum {
 } ui_touch_event_type_t;
 
 typedef struct {
+    ui_screen_t start_screen;
     bool pressed;
     bool cancelled;
     uint16_t start_x;

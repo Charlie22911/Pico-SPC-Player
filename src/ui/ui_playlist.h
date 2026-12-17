@@ -43,10 +43,10 @@ typedef struct {
     uint8_t label_count;
     uint32_t label_revision;
     uint16_t label_page;
-    playlist_label_t label_types[3];
-    char labels[3][33];
-    uint32_t label_epoch[3];
-    int16_t label_offset[3];
+    playlist_label_t label_types[UI_ROWS];
+    char labels[UI_ROWS][33];
+    uint32_t label_epoch[UI_ROWS];
+    int16_t label_offset[UI_ROWS];
     char current_path[SPC_PATH_CAPACITY];
 } ui_playlist_t;
 

@@ -34,6 +34,8 @@ typedef struct {
     uint32_t published_map_generation;
     uint32_t processed_aram_request;
     uint32_t waterfall_interval;
+    uint32_t backdrop_countdown;
+    bool refilling_audio;
 } visual_pipeline_t;
 
 /* Initializes all producer/consumer state. This function does not block. */

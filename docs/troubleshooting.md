@@ -17,14 +17,12 @@
 - **No game folders** means the library root has no visible game folders. Check
   `/Soundtracks` first if it exists.
 - **No SPC files**: place `.spc` files directly inside the selected root folder.
-- **Folder/track limit reached** means the catalog reached its capacity. Check the UART
-  `STORAGE workspace` message. Validated PSRAM raises the limits to 4,096 folders and 2,048
-  tracks in the open game.
+- **Folder/track limit reached** means the catalog reached its [capacity](user-guide.md#preparing-the-card).
+  Check the UART `STORAGE workspace` message to see which memory the catalog uses.
 - **Card unavailable/read/open/close error**: reseat the card and check GP18, GP19, GP20, GP23,
   power, and ground.
 
-Place tracks directly in a game folder under the card root or `/Soundtracks`. Hidden and system
-entries and paths beyond the configured filename limits are skipped.
+See [card layout](user-guide.md#preparing-the-card) for folder and file rules.
 
 ## Playlist save or playback fails
 
@@ -44,17 +42,16 @@ renderer and verify that it is a standard SPC snapshot rather than a compressed 
 
 ## Audio skips or pops during interaction
 
-Open Settings and watch the counters while reproducing the issue:
+Open **Views → Settings → Diagnostics** while reproducing the issue.
 
 - Rising **Underrun Blocks** means the DMA interrupt consumed audio faster than Core 0 supplied it.
 - Rising **DMA** means interrupt service itself was late.
 - **Buf Min** near zero confirms low audio headroom.
-- **Render** shows the longest 256-frame emulator block time.
-- **GUI**, **A-Drop**, and **V-Drop** may rise under display load without harming audio; visual work
-  is deliberately disposable.
+- **Render** shows the longest 256-frame emulator block time. Each block covers 8 ms.
+- **A-Drop** and **V-Drop** count missed snapshots. See [UART diagnostics](uart-diagnostics.md) for capture details.
 
-Use 30 Hz visualization when diagnosing marginal hardware or timing. A Data heatmap capture is
-deferred until two PCM blocks are already queued.
+Use 30 Hz visualization when diagnosing marginal hardware or timing. ARAM updates pause below
+four queued PCM blocks and resume at six.
 
 ## Visual data is unavailable
 

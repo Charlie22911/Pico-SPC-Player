@@ -1,17 +1,14 @@
-# Documentation images
+# Interface previews
 
-The interface screenshots are rendered by the same indexed-color drawing code used by the
-firmware. Build the host checks, then regenerate the images from the built preview executable:
+The [user guide](../user-guide.md#interface-gallery) shows previews rendered by the firmware UI.
+To regenerate them with a local SPC file:
 
 ```sh
-python3 tools/render_doc_images.py
+cmake -S tests -B build-host -G Ninja
+cmake --build build-host --target gui_preview
+python3 tools/render_doc_images.py --spc /path/to/track.spc
 ```
 
-Pass `--spc /path/to/track.spc` to use that file's ID666 metadata and 64 KiB ARAM image. The SPC
-is read locally and is never copied into this directory. Without that option, the renderer uses a
-small deterministic fixture. The playlist screens use sample names and paths. Waterfall and
-Voice Map use synthetic ARAM events, and Spectrum runs the firmware analyzer with generated
-stereo tones. The gallery shows firmware-rendered previews.
-
-`wiring.svg` is maintained directly because its labels describe physical connections rather than
-runtime output.
+The SPC supplies metadata, ARAM and DSP state, voice traces, and PCM for Spectrum. The
+file stays local. Library and playlist screens use sample entries. Omit `--spc`
+to render with sample data.

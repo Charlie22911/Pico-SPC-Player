@@ -55,8 +55,8 @@ static player_t ready_player(software_spc_backend_t *backend) {
 static void queue_audio_headroom(pcm_queue_t *queue) {
     const uint32_t frames[PCM_BLOCK_FRAMES] = {0};
     const pcm_block_info_t info = {0};
-    assert(pcm_queue_write_block(queue, frames, &info));
-    assert(pcm_queue_write_block(queue, frames, &info));
+    for (unsigned i = 0; i < 6u; ++i)
+        assert(pcm_queue_write_block(queue, frames, &info));
 }
 
 static void test_data_mode_keeps_scheduled_voice_snapshots(void) {
@@ -160,7 +160,7 @@ static void test_delayed_consumer_and_headroom(void) {
     assert(held.sequence == 1u && held.pixels[0] == 0u);
     aram_data_release(&timed_pipeline.data, &held);
     pcm_queue_init(&pcm_queue);
-    /* Scheduled requests retain the original two-block headroom guard. Forced
+    /* Scheduled requests pause while the PCM queue refills. Forced
      * retries with no new audio block cannot flood these diagnostic totals. */
     for (unsigned block = 0u; block < 125u; ++block)
         visual_pipeline_service(&timed_pipeline, &player, &pcm_queue, true);
@@ -169,6 +169,13 @@ static void test_delayed_consumer_and_headroom(void) {
         visual_pipeline_service(&timed_pipeline, &player, &pcm_queue, false);
     stats = visual_pipeline_get_stats(&timed_pipeline);
     assert(stats.scheduled == 120u && stats.headroom == 60u && stats.published == 1u);
+    const uint32_t frames[PCM_BLOCK_FRAMES] = {0};
+    const pcm_block_info_t info = {0};
+    for (unsigned i = 1u; i <= 6u; ++i) {
+        assert(pcm_queue_write_block(&pcm_queue, frames, &info));
+        visual_pipeline_service(&timed_pipeline, &player, &pcm_queue, false);
+        assert(visual_pipeline_get_stats(&timed_pipeline).published == (i < 6u ? 1u : 2u));
+    }
     player.mode = PLAYER_PAUSED;
     for (unsigned block = 0u; block < 125u; ++block)
         visual_pipeline_service(&timed_pipeline, &player, &pcm_queue, true);

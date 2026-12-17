@@ -11,6 +11,9 @@ typedef struct {
     uint32_t completed_frames;
     uint32_t silence_frames;
     uint32_t underrun_blocks;
+#if PICO_SPC_USB_TIMING
+    uint32_t underrun_screen, underrun_generation, underrun_position_ms;
+#endif
     uint32_t late_dma_blocks;
     uint32_t dropped_snapshots;
     uint32_t min_buffered_frames;

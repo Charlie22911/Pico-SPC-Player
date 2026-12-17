@@ -46,6 +46,8 @@ typedef struct {
     bool source_embedded;
     uint32_t animation_ms;
     uint16_t measured_aram_hz_x10;
+    uint32_t map_min_us, map_max_us;
+    uint32_t panel_period_us, plot_tx_us, plot_wait_us;
     uint8_t visualizer_hz;
     ui_library_model_t library;
     const playlist_view_t *playlist;
@@ -66,7 +68,14 @@ typedef struct ui {
     ui_touch_t touch;
     ui_model_t model;
     bool command_rejected;
-    uint8_t voice_bank;
+    uint8_t brightness;
+    bool settings_error;
+    bool flipped;
+    bool high_res, show_data, diagnostics;
+    spectrum_scale_t scale;
+    uint8_t spectrum_palette;
+    uint8_t waterfall_speed, spectrum_speed;
+    bool full_plot;
     uint8_t voice_number;
     uint8_t dsp_page;
     ui_library_t library;

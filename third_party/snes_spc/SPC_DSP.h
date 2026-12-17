@@ -54,6 +54,7 @@ public:
 	// Reduces emulation accuracy.
 	enum { voice_count = 8 };
 	void mute_voices( int mask );
+	void audition( unsigned mask ) { audition_mask = mask; }
 
 // State
 	
@@ -136,6 +137,7 @@ public:
 		uint8_t t_envx_out;
 	};
 private:
+	unsigned audition_mask = 0;
 	#if SPC_ENABLE_ARAM_VISUALIZER
 		uint8_t* visual_read_bitmap;
 		uint8_t* visual_write_bitmap;
@@ -318,6 +320,8 @@ inline void SPC_DSP::visual_mark_brr( unsigned addr, unsigned voice )
 	addr &= 0xFFFFu;
 	if ( !visual_voice_filter )
 		visual_voice_trace [addr >> 4] |= voice;
+	else if ( visual_voice_filter == 0xFF ) // High-resolution overview, one mask per 8 bytes
+		visual_voice_trace [addr >> 3] |= voice;
 	else if ( visual_voice_filter & voice )
 		visual_voice_trace [addr >> 3] |= 1u << (addr & 7);
 }

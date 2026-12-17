@@ -47,23 +47,26 @@ This creates 15 evenly sized nonzero ranges while keeping empty/zero-filled area
 distinct. The display uses a separate 16-entry RGB565 heatmap palette for the map and scale; UI
 text and buttons continue using the normal palette.
 
-A 32 KiB ARAM copy is permitted only when at least two complete audio blocks are buffered. A
+A 32 KiB ARAM copy requires at least four queued audio blocks. A
 mode-request token and playback generation travel with the copy. Core 1 rejects a result after
 a mode change or track load.
 
 ## Timing and safety
 
 The selected 30 or 60 Hz rate is driven by rendered audio frames rather than wall-clock delay.
-Publication is skipped when a consumer still holds the relevant buffer or when a Data copy
-lacks audio headroom. UART diagnostics count these skips separately from DSP/voice snapshot
+Publication is skipped when a consumer still holds the relevant buffer or when audio headroom
+falls below four blocks (32 ms). After a low-buffer pause, publication resumes at six blocks (48 ms). UART diagnostics count these skips separately from DSP/voice snapshot
 queue drops. The hooks and copy functions do not modify emulated RAM, registers, DSP state,
 or PCM output.
 
-Core 1 polls ARAM publications independently of the general UI model timer. The 422x310
-full-screen scaler uses packed pixel pairs and copies adjacent output rows that share a
-source row. The scaled map is still drawn into the indexed framebuffer before palette
-conversion into the display DMA buffers; scaling and transmission are separate stages.
-Framebuffer drawing waits for the preceding display transfer to finish.
+Core 1 polls ARAM publications independently of the general UI model timer. The scaler
+copies repeated rows when enlarging a map or standard history. High-Res Full histories
+use a native 600 × 250 circular buffer and bypass the scaler. Framebuffer drawing waits
+for the preceding display transfer to finish.
+
+With **ARAM Backdrop** enabled, the display core blends a dim byte snapshot into idle
+positions. Active markers and their fade take priority. The snapshot updates about four
+times per second when audio headroom allows. It can lag behind the activity markers.
 
 ## Voice Map, Waterfall, and Spectrum
 
@@ -72,13 +75,16 @@ Framebuffer drawing waits for the preceding display transfer to finish.
 | ![Voice Map](images/voice-map.png) | ![Waterfall](images/waterfall.png) | ![Spectrum](images/spectrum.png) |
 
 - **Voice Map** colors the memory locations fetched as BRR sample data. In the overview, each
-  group represents 16 bytes. White marks multiple voices in one group. Tap a voice number to
-  isolate that voice at byte resolution. A BRR fetch can occur while a voice is silent.
-- **Waterfall** shows ARAM accesses from newest to oldest. Each row represents about 50 ms.
-  Addresses run left to right in 256-byte pages. White marks more than one access type.
-- **Spectrum** shows post-volume stereo output in 32 ms windows. It combines channel power to
-  preserve signals with opposite phase. The three equal plot sections span 0–1, 1–4, and
-  4–16 kHz. The plot holds about five seconds.
+  group represents 16 bytes or 8 with High-Res. White marks multiple voices in one group. Tap a voice number to
+  isolate that voice at byte resolution. Tap additional voices to hear them together
+  and see their grouped reads. Clearing the selection or leaving Voice Map restores all
+  voices. Auditioning gates each voice's direct and echo contributions while decoding
+  and envelopes continue running.
+- **Waterfall** shows ARAM accesses from newest to oldest. Each row covers 25, 50, 100 or 200 ms on average.
+  Addresses increase from left to right in 256-byte pages by default. High-Res assigns a separate address range to each column. White marks more than one access type.
+- **Spectrum** shows post-volume stereo output in 32 ms windows with a selectable history speed. It combines channel power to
+  preserve signals with opposite phase. Choose Mel, Log or Linear frequency spacing
+  and a color palette in [Settings](user-guide.md#visualizer-settings).
 
-The history views compute only new rows. They reuse the indexed ARAM image for history and
+The history views compute only new rows. They retain a circular buffer of packed pixels and
 send the moving plot when it changes. Spectrum may skip analysis when audio has low headroom.

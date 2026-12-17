@@ -45,11 +45,10 @@ cmake --build build --target pico_spc_player
 
 ## Emulator code placement
 
-The DSP loop and SPC interpreter execute from internal SRAM by default.
-The SDK copies their code from flash at boot. Configure with
-`-DPICO_SPC_EMULATOR_IN_SRAM=OFF` to keep these functions in flash. Host builds
-use their normal code placement. See [the Arm optimization results](aram-optimization-build.md)
-for the rendering, scheduling, display palette, and SRAM placement changes and results.
+The SDK copies the SPC interpreter, hot DSP and memory access routines, and DSP lookup
+tables to internal SRAM at boot. Configure with
+`-DPICO_SPC_EMULATOR_IN_SRAM=OFF` to keep them in flash. Host builds
+use their normal code placement. See [Architecture](architecture.md) for memory placement and ownership.
 
 ## Clock configuration
 
@@ -58,7 +57,7 @@ for 125 MHz; PSRAM uses divider 3 for approximately 83.33 MHz in linear mode. Th
 PIO clock divider is 1, with two instruction cycles per serial clock, giving 125 MHz.
 The firmware uses validated PSRAM for the SD volume cache, filename workspace, library
 catalog, and open playlist. It allocates a reduced workspace in SRAM if PSRAM is unavailable. Audio, the SPC
-load buffer shared with the audio core, and the ARAM visualizers use internal SRAM.
+load buffer shared with the audio core, and the standard ARAM and history plots use internal SRAM. High-Res Full history uses PSRAM.
 
 Startup diagnostics report the requested clocks, SDK values, measurements against the
 12 MHz reference clock, and QMI timing registers. Playback starts only after the system,

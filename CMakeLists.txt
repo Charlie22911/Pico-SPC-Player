@@ -14,7 +14,6 @@ endif()
 include(${PICO_SDK_PATH}/external/pico_sdk_import.cmake)
 
 project(PicoSPCPlayer VERSION 0.2.0 LANGUAGES C CXX ASM)
-set(PICO_SPC_VERSION_SUFFIX "-rc.1")
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_STANDARD 17)
@@ -88,6 +87,7 @@ set(PICO_SPC_PROJECT_SOURCES
     src/board/board.c
     src/board/clock_validation.c
     src/board/flash_clock.c
+    src/board/preferences.c
     src/board/psram.c
     src/board/psram_validation.c
     src/display/display.c
@@ -157,7 +157,7 @@ target_include_directories(pico_spc_player PRIVATE
 target_compile_definitions(pico_spc_player PRIVATE
     RPD_SYS_CLOCK_KHZ=250000u
     PICO_DEFAULT_UART_BAUD_RATE=115200
-    PICO_SPC_BUILD_VERSION="${PROJECT_VERSION}${PICO_SPC_VERSION_SUFFIX}"
+    PICO_SPC_BUILD_VERSION="${PROJECT_VERSION}"
     PICO_CORE1_STACK_SIZE=4096u
     PICO_SPC_HAS_EMBEDDED=${PICO_SPC_HAS_EMBEDDED}
     EMBEDDED_SPC_BASENAME="${EMBEDDED_SPC_BASENAME}"
@@ -176,10 +176,19 @@ set_source_files_properties(${PICO_SPC_PROJECT_SOURCES} PROPERTIES
 
 target_link_libraries(pico_spc_player PRIVATE
     software_spc_backend
-    pico_stdlib pico_multicore
+    pico_stdlib pico_multicore pico_flash hardware_flash
     hardware_adc hardware_clocks hardware_dma hardware_gpio hardware_i2c hardware_irq
     hardware_pio hardware_pwm hardware_spi hardware_sync hardware_xip_cache
 )
 pico_enable_stdio_uart(pico_spc_player 1)
-pico_enable_stdio_usb(pico_spc_player 0)
+option(PICO_SPC_USB_TIMING "Emit live display timing over USB CDC" OFF)
+pico_enable_stdio_usb(pico_spc_player ${PICO_SPC_USB_TIMING})
+if(PICO_SPC_USB_TIMING)
+    target_compile_definitions(pico_spc_player PRIVATE
+        PICO_SPC_USB_TIMING=1
+        PICO_STDIO_USB_STDOUT_TIMEOUT_US=0
+        PICO_STDIO_USB_CONNECT_WAIT_TIMEOUT_MS=0
+        PICO_STDIO_USB_ENABLE_RESET_VIA_BAUD_RATE=0
+        PICO_STDIO_USB_ENABLE_RESET_VIA_VENDOR_INTERFACE=0)
+endif()
 pico_add_extra_outputs(pico_spc_player)

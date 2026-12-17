@@ -6,7 +6,7 @@
 #include <string.h>
 
 const uint16_t ui_palette_rgb565[UI_PALETTE_SIZE] = {
-    0x0862, 0x10e4, 0x322a, 0xe79e, 0x9d98, 0x46de, 0x445f, 0x670a,
+    0x0041, 0x1105, 0x2a0a, 0xef9d, 0x9577, 0x5719, 0x54df, 0x870e,
     0xfdea, 0xfb0d, 0x2146, 0x4fff, 0xc55f, 0xafea, 0xffff, 0x2965,
 };
 
@@ -140,12 +140,34 @@ void ui_draw_text(ui_canvas_t *canvas, int16_t x, int16_t y, const char *text, u
     }
 }
 
+uint16_t ui_text_width(const char *text, uint8_t scale) {
+    if (text == NULL || text[0] == '\0' || scale == 0u)
+        return 0u;
+    size_t cells = 0u;
+    while (ui_font_next(&text) != '\0')
+        ++cells;
+    const size_t width = cells * 6u * scale - scale;
+    return width > UINT16_MAX ? UINT16_MAX : (uint16_t)width;
+}
+
+void ui_draw_centered(ui_canvas_t *canvas, ui_rect_t bounds, const char *text, uint8_t scale,
+                      uint8_t color) {
+    if (canvas == NULL || bounds.width <= 0 || bounds.height <= 0)
+        return;
+    const int16_t x = (int16_t)(bounds.x + (bounds.width - ui_text_width(text, scale)) / 2);
+    const int16_t y = (int16_t)(bounds.y + (bounds.height - 7 * scale) / 2);
+    const ui_rect_t saved = canvas->clip;
+    ui_canvas_set_clip(canvas, bounds);
+    ui_draw_text(canvas, x, y, text, scale, color);
+    canvas->clip = saved;
+}
+
 void ui_draw_text_clipped(ui_canvas_t *canvas, ui_rect_t bounds, const char *text, uint8_t scale,
                           uint8_t color) {
     if (canvas == NULL || text == NULL || scale == 0u || bounds.width <= 0 || bounds.height <= 0)
         return;
     const size_t cell_width = 6u * scale;
-    size_t limit = (size_t)bounds.width / cell_width;
+    size_t limit = ((size_t)bounds.width + scale) / cell_width;
     char clipped[48];
     if (limit >= sizeof(clipped))
         limit = sizeof(clipped) - 1u;
@@ -175,9 +197,9 @@ void ui_draw_button_scaled(ui_canvas_t *canvas, ui_rect_t rect, const char *labe
     const uint8_t border = selected ? UI_COLOR_ACCENT : UI_COLOR_BORDER;
     const uint8_t text = pressed ? UI_COLOR_BACKGROUND : UI_COLOR_TEXT;
     ui_draw_fill(canvas, rect, fill);
-    ui_draw_outline(canvas, rect, border, 3u);
-    const int32_t text_width = ((int32_t)strlen(label) * 6 - 1) * scale;
-    const int16_t x = (int16_t)(rect.x + (rect.width - text_width) / 2);
-    const int16_t y = (int16_t)(rect.y + (rect.height - 7 * scale) / 2);
-    ui_draw_text(canvas, x, y, label, scale, text);
+    if (selected)
+        ui_draw_fill(canvas, (ui_rect_t){rect.x, rect.y, 5, rect.height}, border);
+    else if (!pressed)
+        ui_draw_fill(canvas, (ui_rect_t){rect.x, rect.y, rect.width, 2}, border);
+    ui_draw_centered(canvas, rect, label, scale, text);
 }

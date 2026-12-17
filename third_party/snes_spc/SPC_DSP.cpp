@@ -90,7 +90,7 @@ void SPC_DSP::set_output( sample_t* out, int size )
 
 // Gaussian interpolation
 
-static short const gauss [512] =
+static short const gauss [512] SPC_HOT_DATA =
 {
    0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,
    1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   2,   2,   2,   2,   2,
@@ -151,7 +151,7 @@ inline int SPC_DSP::interpolate( voice_t const* v )
 
 int const simple_counter_range = 2048 * 5 * 3; // 30720
 
-static unsigned const counter_rates [32] =
+static unsigned const counter_rates [32] SPC_HOT_DATA =
 {
    simple_counter_range + 1, // never fires
           2048, 1536,
@@ -168,7 +168,7 @@ static unsigned const counter_rates [32] =
 	         1
 };
 
-static unsigned const counter_offsets [32] =
+static unsigned const counter_offsets [32] SPC_HOT_DATA =
 {
 	  1, 0, 1040,
 	536, 0, 1040,
@@ -427,7 +427,7 @@ inline VOICE_CLOCK( V3b )
 	m.t_brr_byte   = m.ram [byte_addr];
 	m.t_brr_header = m.ram [v->brr_addr]; // brr_addr doesn't need masking
 }
-VOICE_CLOCK( V3c )
+SPC_HOT_CODE VOICE_CLOCK( V3c )
 {
 	// Pitch modulation using previous voice's output
 	if ( m.t_pmon & v->vbit )
@@ -498,6 +498,9 @@ VOICE_CLOCK( V3c )
 }
 inline void SPC_DSP::voice_output( voice_t const* v, int ch )
 {
+	// Gate only the mix. Pitch modulation, envelopes and BRR decoding keep running.
+	if ( audition_mask && !(audition_mask & v->vbit) )
+		return;
 	// Apply left/right volume
 	int amp = (m.t_output * (int8_t) VREG(v->regs,voll + ch)) >> 7;
 	
@@ -512,7 +515,7 @@ inline void SPC_DSP::voice_output( voice_t const* v, int ch )
 		CLAMP16( m.t_echo_out [ch] );
 	}
 }
-VOICE_CLOCK( V4 )
+SPC_HOT_CODE VOICE_CLOCK( V4 )
 {
 	// Decode BRR
 	m.t_looped = 0;
@@ -581,7 +584,7 @@ inline VOICE_CLOCK( V9 )
 }
 
 // Most voices do all these in one clock, so make a handy composite
-inline VOICE_CLOCK( V3 )
+SPC_HOT_CODE VOICE_CLOCK( V3 )
 {
 	voice_V3a( v );
 	voice_V3b( v );
@@ -590,9 +593,9 @@ inline VOICE_CLOCK( V3 )
 
 // Common combinations of voice steps on different voices. This greatly reduces
 // code size and allows everything to be inlined in these functions.
-VOICE_CLOCK(V7_V4_V1) { voice_V7(v); voice_V1(v+3); voice_V4(v+1); }
-VOICE_CLOCK(V8_V5_V2) { voice_V8(v); voice_V5(v+1); voice_V2(v+2); }
-VOICE_CLOCK(V9_V6_V3) { voice_V9(v); voice_V6(v+1); voice_V3(v+2); }
+SPC_HOT_CODE VOICE_CLOCK(V7_V4_V1) { voice_V7(v); voice_V1(v+3); voice_V4(v+1); }
+SPC_HOT_CODE VOICE_CLOCK(V8_V5_V2) { voice_V8(v); voice_V5(v+1); voice_V2(v+2); }
+SPC_HOT_CODE VOICE_CLOCK(V9_V6_V3) { voice_V9(v); voice_V6(v+1); voice_V3(v+2); }
 
 
 //// Echo
